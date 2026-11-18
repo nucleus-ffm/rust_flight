@@ -284,30 +284,21 @@ fn fit_polynomial(x: &[f64], y: &[f64]) -> Option<Vec<f64>> {
     if amax.pw(deg) > 1e308 {
         return None;
     }
-    // Solve the Vandermonde system with partial pivoting.
-    let mut a: Vec<Vec<f64>> = x.iter().map(|&xi| (0..n).map(|k| xi.powi(k as i32)).collect()).collect();
-    let mut b = y.to_vec();
-    for col in 0..n {
-        let piv = (col..n).max_by(|&i, &j| a[i][col].abs().partial_cmp(&a[j][col].abs()).unwrap()).unwrap();
-        a.swap(col, piv);
-        b.swap(col, piv);
-        for row in col + 1..n {
-            let f = a[row][col] / a[col][col];
-            for k in col..n {
-                a[row][k] -= f * a[col][k];
+    // np.vander(x, increasing=True): powers by cumulative product.
+    let v: Vec<Vec<f64>> = x
+        .iter()
+        .map(|&xi| {
+            let mut row = vec![1.0; n];
+            if n > 1 {
+                row[1] = xi;
+                for k in 2..n {
+                    row[k] = row[k - 1] * xi;
+                }
             }
-            b[row] -= f * b[col];
-        }
-    }
-    let mut c = vec![0.0; n];
-    for i in (0..n).rev() {
-        let mut s = b[i];
-        for k in i + 1..n {
-            s -= a[i][k] * c[k];
-        }
-        c[i] = s / a[i][i];
-    }
-    Some(c)
+            row
+        })
+        .collect();
+    crate::lapack::dgesv(&v, y)
 }
 
 impl ArrayFn {

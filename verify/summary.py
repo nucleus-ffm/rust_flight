@@ -43,7 +43,7 @@ def summarize(ref, rs):
 def main():
     md = "--markdown" in sys.argv
     hdr = ("scenario", "solver", "reference", "components max rel", "flight outputs max rel",
-           "|Δ apogee| m", "steps (ref vs rust)", "identical steps")
+           "Δ apogee [m]", "steps (ref vs rust)", "identical steps")
     lines = []
     for scen in sorted(glob.glob("scenarios/*.json")):
         name = os.path.basename(scen)[:-5]

@@ -103,25 +103,9 @@ pub struct Dynamics<'a> {
 /// Post-processed quantities `[t, ax, ay, az, alpha1, alpha2, alpha3, R1, R2, R3, M1, M2, M3, net_thrust]`.
 pub type PostRow = [f64; 14];
 
-thread_local! {
-    /// Debug aid: when `RPRS_DERIV_LOG` is set, every derivative evaluation
-    /// (t, u, u_dot) is appended to that file as one JSON line.
-    static DEBUG_LOG: std::cell::RefCell<Option<String>> =
-        std::cell::RefCell::new(std::env::var("RPRS_DERIV_LOG").ok());
-}
-
 impl<'a> Dynamics<'a> {
     pub fn eval(&self, d: Derivative, t: f64, u: &[f64], post: Option<&mut Vec<PostRow>>) -> Vec<f64> {
-        let is_post = post.is_some();
-        let out = self.eval_inner(d, t, u, post);
-        if !is_post {
-            if let Some(log) = DEBUG_LOG.with(|l| l.borrow().clone()) {
-                use std::io::Write;
-                let mut fh = std::fs::OpenOptions::new().append(true).create(true).open(log).unwrap();
-                writeln!(fh, "{}", serde_json::to_string(&(t, u, &out)).unwrap()).unwrap();
-            }
-        }
-        out
+        self.eval_inner(d, t, u, post)
     }
 
     fn eval_inner(&self, d: Derivative, t: f64, u: &[f64], post: Option<&mut Vec<PostRow>>) -> Vec<f64> {
@@ -280,14 +264,6 @@ impl<'a> Dynamics<'a> {
         let w_earth = Vector::new(ev[0], ev[1], ev[2]);
         let v_dot = k.mul_vec(&(t20 / total_mass - (r_cm ^ w_dot))) - 2.0 * (w_earth ^ v);
 
-        if std::env::var("RPRS_TERMS").is_ok() {
-            let v = |x: Vector| format!("{:?}", [x.x, x.y, x.z]);
-            println!("total_mass {:?}\ntotal_mass_dot {:?}\ntotal_mass_ddot {:?}", total_mass, total_mass_dot, total_mass_ddot);
-            println!("r_CM {}\nr_CM_dot {}\nr_CM_ddot {}", v(r_cm), v(r_cm_dot), v(r_cm_ddot));
-            println!("free_stream_speed {:?}\nfree_stream_mach {:?}\nnet_thrust {:?}\ndrag_coeff {:?}", free_stream_speed, free_stream_mach, net_thrust, drag_coeff);
-            println!("R1 {:?}\nR2 {:?}\nR3 {:?}\nM1 {:?}\nM2 {:?}\nM3 {:?}", r1, r2, r3, m1, m2, m3);
-            println!("T00 {}\nT03 {}\nT04 {}\nT20 {}\nT21 {}\nw_dot {}\nv_dot {}", v(t00), v(t03), v(t04), v(t20), v(t21), v(w_dot), v(v_dot));
-        }
         if let Some(post) = post {
             post.push([
                 t, v_dot.x, v_dot.y, v_dot.z, w_dot.x, w_dot.y, w_dot.z, r1, r2, r3, m1, m2, m3, net_thrust,

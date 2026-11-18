@@ -2,7 +2,6 @@
 
 use crate::pymath::PyPow;
 use crate::function::{linspace, Extrap, Function, Interp};
-use crate::ode::Method;
 use crate::tools::parallel_axis_theorem_from_com;
 use std::f64::consts::PI;
 
@@ -322,22 +321,13 @@ impl Motor {
                     vec![drr, dhr, drh, dhh]
                 };
                 let terminate = move |_t: f64, y: &[f64]| (r_out - y[0]) * y[1];
-                let (ts, ys) = match std::env::var("RPRS_GRAIN_NODES") {
-                    // Debug hook: use externally computed (t, r_in, h) nodes,
-                    // e.g. RocketPy's LSODA solution, to isolate other differences.
-                    Ok(path) => {
-                        let rows: Vec<Vec<f64>> =
-                            serde_json::from_str(&std::fs::read_to_string(path).expect("grain nodes file")).unwrap();
-                        (rows.iter().map(|r| r[0]).collect(), rows.iter().map(|r| vec![r[1], r[2]]).collect())
-                    }
-                    Err(_) => solve_grain_geometry(
-                        &mut geometry_dot,
-                        &mut geometry_jacobian,
-                        t_span,
-                        &[*grain_initial_inner_radius, *grain_initial_height],
-                        &terminate,
-                    ),
-                };
+                let (ts, ys) = solve_grain_geometry(
+                    &mut geometry_dot,
+                    &mut geometry_jacobian,
+                    t_span,
+                    &[*grain_initial_inner_radius, *grain_initial_height],
+                    &terminate,
+                );
                 let grain_burn_out = *ts.last().unwrap();
                 let grain_inner_radius = Function::from_sorted(
                     ts.clone(),
