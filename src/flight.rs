@@ -940,7 +940,10 @@ impl<'a> Flight<'a> {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the argument list of `Flight.__process_overshootable_nodes` in RocketPy"
+    )]
     fn process_overshootable_nodes(
         &mut self,
         solver: &mut Solver,
@@ -1133,12 +1136,12 @@ impl<'a> Flight<'a> {
         let fss = self.free_stream_speed();
         let fs = fss.y_array();
         let mut best = f64::NEG_INFINITY;
-        for i in 0..fs.len() {
+        for (i, &fs_i) in fs.iter().enumerate() {
             let svx = wx.y_array()[i] - vx.y_array()[i];
             let svy = wy.y_array()[i] - vy.y_array()[i];
             let svz = 0.0 - vz.y_array()[i];
             let svb = -avx.y_array()[i] * svx - avy.y_array()[i] * svy - avz.y_array()[i] * svz;
-            let mut nz = if fs[i] > 1e-6 { svb / fs[i] } else { 0.0 };
+            let mut nz = if fs_i > 1e-6 { svb / fs_i } else { 0.0 };
             nz = nz.clamp(-1.0, 1.0);
             let mut aoa = nz.acos().to_degrees();
             if aoa.is_nan() {

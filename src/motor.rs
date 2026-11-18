@@ -391,7 +391,10 @@ impl Motor {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "takes the intermediate mass/CoM/inertia Functions RocketPy computes in the Motor/SolidMotor constructors, in the same order; bundling them would only move the list into a one-off struct"
+    )]
     fn finish(
         cfg: &MotorConfig,
         thrust: Function,

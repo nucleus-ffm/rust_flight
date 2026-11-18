@@ -3,6 +3,11 @@
 //! dense output, so that trajectories follow the same step sequence as
 //! RocketPy run with the corresponding `ode_solver`.
 
+#![expect(
+    clippy::needless_range_loop,
+    reason = "line-by-line port of SciPy rk.py and OpenBLAS ddot: index loops over parallel arrays and work-array offsets keep a 1:1 correspondence with the reference source, which is how bit-exactness is audited; iterator rewrites compute the same values but break that mapping"
+)]
+
 use crate::pymath::PyPow;
 use crate::rk_coefficients::{dop853, rk23, rk45};
 
@@ -79,6 +84,10 @@ pub enum Status {
 }
 
 pub type OdeFn<'a> = dyn FnMut(f64, &[f64]) -> Vec<f64> + 'a;
+/// Event function `g(t, y)`; a sign change from + to - stops `solve_ivp`.
+pub type EventFn<'a> = dyn Fn(f64, &[f64]) -> f64 + 'a;
+/// Accepted step times and states.
+pub type Trajectory = (Vec<f64>, Vec<Vec<f64>>);
 
 /// `numpy.linalg.norm(x) / sqrt(n)`.
 fn rms_norm(x: &[f64]) -> f64 {
@@ -216,6 +225,10 @@ pub struct RkSolver {
 }
 
 impl RkSolver {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the `scipy.integrate.RK45/RK23/DOP853(...)` signature argument for argument; a parameter struct would obscure the 1:1 mapping"
+    )]
     pub fn new(
         fun: &mut OdeFn,
         method: Method,
@@ -564,6 +577,10 @@ impl DenseOutput {
 /// (like `solve_ivp` without `t_eval`). An optional terminal event
 /// `event(t, y)` (direction -1) stops the integration at its root, located
 /// with Brent's method on the dense output like SciPy.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors the `scipy.integrate.solve_ivp(...)` signature argument for argument; a parameter struct would obscure the 1:1 mapping"
+)]
 pub fn solve_ivp(
     fun: &mut OdeFn,
     method: Method,
@@ -572,8 +589,8 @@ pub fn solve_ivp(
     t_bound: f64,
     rtol: f64,
     atol: &[f64],
-    event: Option<&dyn Fn(f64, &[f64]) -> f64>,
-) -> (Vec<f64>, Vec<Vec<f64>>) {
+    event: Option<&EventFn>,
+) -> Trajectory {
     let mut solver = RkSolver::new(fun, method, t0, y0, t_bound, f64::INFINITY, rtol, atol);
     let mut ts = vec![t0];
     let mut ys = vec![y0.to_vec()];

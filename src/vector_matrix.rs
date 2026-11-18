@@ -156,18 +156,18 @@ impl Matrix {
     }
     pub fn sub(&self, o: &Matrix) -> Matrix {
         let mut r = self.m;
-        for i in 0..3 {
-            for j in 0..3 {
-                r[i][j] = self.m[i][j] - o.m[i][j];
+        for (row, orow) in r.iter_mut().zip(&o.m) {
+            for (v, w) in row.iter_mut().zip(orow) {
+                *v -= w;
             }
         }
         Matrix::new(r)
     }
     pub fn add(&self, o: &Matrix) -> Matrix {
         let mut r = self.m;
-        for i in 0..3 {
-            for j in 0..3 {
-                r[i][j] = self.m[i][j] + o.m[i][j];
+        for (row, orow) in r.iter_mut().zip(&o.m) {
+            for (v, w) in row.iter_mut().zip(orow) {
+                *v += w;
             }
         }
         Matrix::new(r)

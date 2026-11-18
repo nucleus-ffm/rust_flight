@@ -7,6 +7,11 @@
 //! implemented: `itask` 1/2/5, `jt` 1 (user full Jacobian) and 2 (internal
 //! finite-difference full Jacobian).
 
+#![expect(
+    clippy::needless_range_loop,
+    reason = "line-by-line port of scipy/integrate/src/lsoda.c: index loops over parallel arrays and work-array offsets keep a 1:1 correspondence with the reference source, which is how bit-exactness is audited; iterator rewrites compute the same values but break that mapping"
+)]
+
 use crate::lapack::{dgetrf, dgetrs};
 use crate::pymath::PyPow;
 
@@ -195,6 +200,10 @@ pub struct Lsoda {
 impl Lsoda {
     /// Equivalent of `scipy.integrate.ode(...).set_integrator('lsoda', ...)`
     /// with `rwork[0] = t_bound` (critical time).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the scipy `ode.set_integrator('lsoda', ...)` + `rwork[0]` (tcrit) signature argument for argument; a parameter struct would obscure the 1:1 mapping"
+    )]
     pub fn new(n: usize, y0: &[f64], rtol: &[f64], atol: &[f64], max_step: f64, min_step: f64, first_step: f64, has_jac: bool, tcrit: f64) -> Lsoda {
         let (max_order_ns, max_order_s) = (12usize, 5usize);
         let jt = if has_jac { 1 } else { 2 };
@@ -219,9 +228,7 @@ impl Lsoda {
             (false, true) => 3,
             (false, false) => 4,
         };
-        let mut s = Common::default();
-        s.elco = vec![0.0; 156];
-        s.tesco = vec![0.0; 36];
+        let s = Common { elco: vec![0.0; 156], tesco: vec![0.0; 36], ..Default::default() };
         Lsoda {
             s,
             rwork,
@@ -670,7 +677,7 @@ impl Lsoda {
         vmnorm(s.n, &self.rwork[off..off + s.n], &self.rwork[s.lewt..s.lewt + s.n])
     }
 
-    fn prja(&mut self, f: &mut RhsFn, jac: &mut Option<&mut JacFn>, y: &mut Vec<f64>) {
+    fn prja(&mut self, f: &mut RhsFn, jac: &mut Option<&mut JacFn>, y: &mut [f64]) {
         let n = self.s.n;
         self.s.nje += 1;
         self.s.ierpj = 0;
@@ -880,12 +887,10 @@ impl Lsoda {
                     self.adjust_step_size(&mut rh);
                 }
             }
-            -2 => {
-                if self.s.h != self.s.hold {
-                    rh = self.s.h / self.s.hold;
-                    self.s.h = self.s.hold;
-                    self.adjust_step_size(&mut rh);
-                }
+            -2 if self.s.h != self.s.hold => {
+                rh = self.s.h / self.s.hold;
+                self.s.h = self.s.hold;
+                self.adjust_step_size(&mut rh);
             }
             _ => {}
         }
@@ -1043,7 +1048,7 @@ impl Lsoda {
                     rh1 = rh1.min(rh1it);
                     let rh2 = 1.0 / (1.2 * dsm.pw(exsm) + 0.0000012);
                     if rh1 * self.s.ratio >= 5.0 * rh2 {
-                        dm1 = (0.001f64).max(rh1).pw(exm1) * dm1;
+                        dm1 *= (0.001f64).max(rh1).pw(exm1);
                         if dm1 > 1000.0 * self.s.uround * pnorm {
                             rh = rh1;
                             self.s.icount = 20;
@@ -1213,6 +1218,10 @@ pub struct LsodaSolver {
 }
 
 impl LsodaSolver {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the `scipy.integrate.LSODA(...)` signature argument for argument; a parameter struct would obscure the 1:1 mapping"
+    )]
     pub fn new(t0: f64, y0: &[f64], t_bound: f64, max_step: f64, min_step: f64, rtol: f64, atol: &[f64], has_jac: bool) -> LsodaSolver {
         let n = y0.len();
         let direction = if t_bound != t0 { (t_bound - t0).signum() } else { 1.0 };

@@ -344,7 +344,7 @@ impl AeroSurface {
         let (vx, vy, vz) = (stream_velocity.x, stream_velocity.y, stream_velocity.z);
         if vx.pw(2.0) + vy.pw(2.0) != 0.0 {
             let vzn = vz / stream_speed;
-            if -1.0 * vzn < 1.0 {
+            if -vzn < 1.0 {
                 let attack_angle = (-vzn).acos();
                 let c_lift = self.clalpha.get(stream_mach) * attack_angle;
                 let lift = 0.5 * rho * (stream_speed.pw(2.0)) * self.reference_area * c_lift;

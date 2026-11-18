@@ -171,14 +171,13 @@ fn fit_spline(x: &[f64], y: &[f64]) -> Poly {
     let mut sub = vec![0.0; n];
     diag[0] = 1.0;
     diag[n - 1] = 1.0;
-    for j in 0..n.saturating_sub(2) {
-        sub[j] = h[j];
-    }
+    let k = n.saturating_sub(2);
+    sub[..k].copy_from_slice(&h[..k]);
     for j in 1..n.saturating_sub(1) {
         diag[j] = 2.0 * (h[j - 1] + h[j]);
     }
-    for j in 2..n {
-        sup[j] = h[j - 1];
+    if n > 2 {
+        sup[2..n].copy_from_slice(&h[1..n - 1]);
     }
     let mut rhs = vec![0.0; n];
     for i in 1..n.saturating_sub(1) {
@@ -1026,6 +1025,10 @@ impl Function {
 }
 
 /// Adaptive Gauss-Kronrod (7-15) quadrature (stand-in for scipy.integrate.quad).
+#[expect(
+    clippy::excessive_precision,
+    reason = "nodes/weights copied verbatim from QUADPACK dqk15 so they can be diffed against it; the literals round to the same f64, hand-truncating them only risks typos"
+)]
 pub fn adaptive_gk(f: &dyn Fn(f64) -> f64, a: f64, b: f64, epsabs: f64, epsrel: f64, depth: u32) -> f64 {
     const XGK: [f64; 8] = [
         0.991455371120812639206854697526329,

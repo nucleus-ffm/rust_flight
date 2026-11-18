@@ -65,6 +65,10 @@ pub struct Parachute {
 }
 
 impl Parachute {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the `rocketpy.Parachute(...)` signature argument for argument; a parameter struct would obscure the 1:1 mapping"
+    )]
     pub fn new(
         name: &str,
         cd_s: f64,

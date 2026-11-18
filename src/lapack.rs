@@ -2,6 +2,11 @@
 //! OpenBLAS's operation order (Prescott / no-FMA kernels) for small systems.
 //! Python models checked against the library: `verify/blas_models/`.
 
+#![expect(
+    clippy::needless_range_loop,
+    reason = "line-by-line port of OpenBLAS getf2_k.c and trsv: index loops over parallel arrays and work-array offsets keep a 1:1 correspondence with the reference source, which is how bit-exactness is audited; iterator rewrites compute the same values but break that mapping"
+)]
+
 /// LU factorization with partial pivoting (column-major, pivots 1-based).
 /// SciPy's LSODA calls OpenBLAS `dgetrf`, which for n <= 15 (Prescott:
 /// GEMM_UNROLL_N = 4) goes straight to the left-looking `getf2_k.c`. This

@@ -3,6 +3,10 @@
 use crate::lsoda::{LsodaDense, LsodaSolver};
 use crate::ode::{DenseOutput, Method, OdeFn, RkSolver, Status};
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one instance per flight phase; boxing LsodaSolver would add an indirection to every step for no meaningful memory saving"
+)]
 pub enum Solver {
     Rk(RkSolver),
     Lsoda(LsodaSolver),
@@ -23,7 +27,10 @@ impl Dense {
 }
 
 impl Solver {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the SciPy `OdeSolver` constructor signature argument for argument; a parameter struct would obscure the 1:1 mapping"
+    )]
     pub fn new(
         fun: &mut OdeFn,
         method: Method,

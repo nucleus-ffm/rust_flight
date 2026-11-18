@@ -1,5 +1,4 @@
 //! Butcher tableaus copied (bit-exact) from SciPy's rk.py and dop853_coefficients.py.
-#![allow(clippy::excessive_precision, clippy::unreadable_literal)]
 pub mod rk23 {
 pub const C: [f64; 3] = [0.0, 0.5, 0.75];
 pub const A: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.75, 0.0]];
