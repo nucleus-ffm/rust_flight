@@ -1,0 +1,38 @@
+{
+  "name": "elliptical_nose_to_tail",
+  "environment": {
+    "latitude": 39.39, "longitude": -8.29, "elevation": 100, "gravity": 9.81,
+    "atmosphere": {"type": "custom_atmosphere",
+      "pressure": [[0, 101000], [2000, 79000], [5000, 54000], [10000, 26400], [20000, 5500]],
+      "temperature": [[0, 290], [2000, 277], [5000, 256], [11000, 217], [20000, 217]],
+      "wind_u": 3.0, "wind_v": -2.0}
+  },
+  "motor": {
+    "type": "generic",
+    "thrust_source": [[0, 0], [0.1, 900], [0.5, 1100], [1.5, 1050], [2.5, 900], [3.0, 400], [3.3, 0]],
+    "burn_time": 3.3, "chamber_radius": 0.04, "chamber_height": 0.5,
+    "chamber_position": -0.25, "propellant_initial_mass": 1.6, "nozzle_radius": 0.025,
+    "dry_mass": 1.2, "center_of_dry_mass_position": -0.3, "dry_inertia": [0.08, 0.08, 0.002],
+    "nozzle_position": 0, "coordinate_system_orientation": "combustion_chamber_to_nozzle",
+    "interpolation_method": "spline", "reference_pressure": 101325
+  },
+  "rocket": {
+    "radius": 0.05, "mass": 9.0, "inertia": [4.2, 4.2, 0.02],
+    "power_off_drag": [[0.0, 0.5], [0.3, 0.45], [0.6, 0.47], [0.9, 0.62], [1.1, 0.75], [1.5, 0.6], [2.5, 0.45]],
+    "power_on_drag": 0.42,
+    "center_of_mass_without_motor": 1.1, "coordinate_system_orientation": "nose_to_tail",
+    "motor_position": 2.3,
+    "rail_buttons": {"upper_button_position": 1.0, "lower_button_position": 2.0, "angular_position": 30},
+    "surfaces": [
+      {"type": "nose", "length": 0.4, "kind": "lvhaack", "position": 0.0},
+      {"type": "elliptical_fins", "n": 3, "root_chord": 0.16, "span": 0.09, "position": 2.05, "cant_angle": 1.0},
+      {"type": "tail", "top_radius": 0.05, "bottom_radius": 0.035, "length": 0.08, "position": 2.22}
+    ],
+    "parachutes": [
+      {"name": "Drogue", "cd_s": 0.8, "trigger": "apogee", "sampling_rate": 100, "lag": 1.0},
+      {"name": "Main", "cd_s": 6.0, "trigger": 400, "sampling_rate": 100, "lag": 0.5}
+    ],
+    "cm_eccentricity": [0.001, -0.0005]
+  },
+  "flight": {"rail_length": 4.0, "inclination": 87, "heading": 120}
+}
