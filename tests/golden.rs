@@ -5,9 +5,11 @@
 //! these routines reproduce the reference operation order, so any refactor
 //! that changes rounding shows up here before it shows up in a flight.
 
+use rocketpy_rs::aero::{AeroSurface, SurfaceConfig};
 use rocketpy_rs::function::{Extrap, Function, Interp};
 use rocketpy_rs::lapack::dgetrf;
 use rocketpy_rs::lsoda::LsodaSolver;
+use rocketpy_rs::minpack::fsolve;
 use rocketpy_rs::ode::{blas_ddot, gemv_t, Status};
 use rocketpy_rs::pymath::PyPow;
 use serde_json::Value;
@@ -125,4 +127,83 @@ fn lsoda_robertson_matches_scipy() {
     }
     let dense = s.dense_output();
     assert_bits("robertson dense", &dense.eval(g["dense_t"].as_f64().unwrap()), &floats(&g["dense_y"]));
+}
+
+#[test]
+fn nose_bluffness_matches_rocketpy() {
+    for case in golden()["nose_bluffness"].as_array().unwrap() {
+        let kind = case["kind"].as_str().unwrap();
+        let b = case["bluffness"].as_f64().unwrap();
+        let cfg = SurfaceConfig::NoseCone {
+            length: 0.55829,
+            kind: kind.into(),
+            position: 0.0,
+            base_radius: Some(0.0635),
+            bluffness: Some(b),
+            power: None,
+            name: "Nose Cone".into(),
+        };
+        let nose = AeroSurface::from_config(&cfg, 0.0635);
+        assert_bits(&format!("{kind} bluffness {b} cpz"), &[nose.cpz], &[case["cpz"].as_f64().unwrap()]);
+    }
+}
+
+#[test]
+fn free_form_fins_match_rocketpy() {
+    let g = golden();
+    let machs = floats(&g["fin_machs"]);
+    for case in g["free_form_fins"].as_array().unwrap() {
+        let pts: Vec<(f64, f64)> = case["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap()))
+            .collect();
+        let n = case["n"].as_u64().unwrap() as usize;
+        let radius = case["radius"].as_f64().unwrap();
+        let cfg = SurfaceConfig::FreeFormFins {
+            n,
+            shape_points: pts,
+            position: 0.0,
+            cant_angle: case["cant"].as_f64().unwrap(),
+            radius: Some(radius),
+            name: "Fins".into(),
+        };
+        let fins = AeroSurface::from_config(&cfg, radius);
+        let tag = format!("{} n={n}", case["shape"].as_str().unwrap());
+        assert_bits(&format!("{tag} cpz"), &[fins.cpz], &[case["cpz"].as_f64().unwrap()]);
+        let roll = fins.roll.as_ref().unwrap();
+        let sample = |f: &Function| machs.iter().map(|&m| f.get(m)).collect::<Vec<_>>();
+        assert_bits(&format!("{tag} clalpha"), &sample(&fins.clalpha), &floats(&case["clalpha"]));
+        assert_bits(&format!("{tag} clf_delta"), &sample(&roll.clf_delta), &floats(&case["clf_delta"]));
+        assert_bits(&format!("{tag} cld_omega"), &sample(&roll.cld_omega), &floats(&case["cld_omega"]));
+    }
+}
+
+#[test]
+fn fsolve_matches_scipy() {
+    type Problem = Box<dyn FnMut(&[f64]) -> Vec<f64>>;
+    let g = golden();
+    let problems: Vec<(&str, Problem, Vec<f64>)> = vec![
+        ("cosx", Box::new(|x: &[f64]| vec![x[0].cos() - x[0]]), vec![1.0]),
+        ("cubic", Box::new(|x: &[f64]| vec![x[0].pw(3.0) - 2.0]), vec![1.0]),
+        (
+            "sys2",
+            Box::new(|x: &[f64]| vec![x[0] + 0.5 * (x[0] - x[1]).pw(3.0) - 1.0, 0.5 * (x[1] - x[0]).pw(3.0) + x[1]]),
+            vec![0.0, 0.0],
+        ),
+        (
+            "sys3",
+            Box::new(|x: &[f64]| {
+                vec![x[0].pw(2.0) + x[1].pw(2.0) + x[2].pw(2.0) - 3.0, x[0] * x[1] - x[2], x[0].sin() + x[2] - 1.0]
+            }),
+            vec![0.5, 1.5, 0.3],
+        ),
+    ];
+    for (name, mut fun, x0) in problems {
+        let want = &g["fsolve"][name];
+        let r = fsolve(fun.as_mut(), &x0);
+        assert_eq!(r.info as i64, want["ier"].as_i64().unwrap(), "{name}: info");
+        assert_bits(&format!("fsolve {name}"), &r.x, &floats(&want["x"]));
+    }
 }

@@ -59,7 +59,7 @@ impl C {
             if p == p.floor() && p.abs() < 100.0 {
                 return np_powi(self, p as i64);
             }
-            let r = c_pow(self, C::real(p));
+            let r = libm_c::cpow(self, C::real(p));
             return C::npc(r.re, r.im);
         }
         if p == p.floor() && p.abs() <= 100.0 {
@@ -67,6 +67,84 @@ impl C {
         } else {
             c_pow(self, C::real(p))
         }
+    }
+}
+
+impl C {
+    /// `np.arccos(x)`: libm `acos` for real input, glibc `cacos` for complex
+    /// (NumPy's complex ufuncs call the C library; checked bit for bit).
+    pub fn acos(self) -> C {
+        if self.is_real() { C::real(self.re.acos()) } else { libm_c::cacos(self).as_np() }
+    }
+    /// `np.sin(x)` (libm `sin` / glibc `csin`).
+    pub fn sin(self) -> C {
+        if self.is_real() { C::real(self.re.sin()) } else { libm_c::csin(self).as_np() }
+    }
+    /// `np.sqrt(x)` (libm `sqrt` / glibc `csqrt`).
+    pub fn sqrt(self) -> C {
+        if self.is_real() { C::real(self.re.sqrt()) } else { libm_c::csqrt(self).as_np() }
+    }
+    fn as_np(self) -> C {
+        C::npc(self.re, self.im)
+    }
+    /// NumPy's complex ordering: by real part, then imaginary part.
+    fn np_lt(a: C, b: C) -> bool {
+        a.re < b.re || (a.re == b.re && a.im < b.im)
+    }
+    /// Python `min(self, other)` on NumPy scalars (returns `self` unless
+    /// `other < self`).
+    pub fn py_min(self, other: C) -> C {
+        if C::np_lt(other, self) { other } else { self }
+    }
+    /// Python `max(self, other)` on NumPy scalars (returns `self` unless
+    /// `other > self`).
+    pub fn py_max(self, other: C) -> C {
+        if C::np_lt(self, other) { other } else { self }
+    }
+}
+
+/// The C library's complex functions, which NumPy's complex128 ufuncs use
+/// (`npy_cacos` -> `cacos`, ...). A `#[repr(C)]` pair of doubles has the same
+/// calling convention as C99 `double complex` on x86_64 SysV and AArch64.
+mod libm_c {
+    use super::C;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Cx {
+        re: f64,
+        im: f64,
+    }
+
+    unsafe extern "C" {
+        #[link_name = "cacos"]
+        fn c_cacos(z: Cx) -> Cx;
+        #[link_name = "csin"]
+        fn c_csin(z: Cx) -> Cx;
+        #[link_name = "csqrt"]
+        fn c_csqrt(z: Cx) -> Cx;
+        #[link_name = "cpow"]
+        fn c_cpow(a: Cx, b: Cx) -> Cx;
+    }
+
+    fn wrap(f: unsafe extern "C" fn(Cx) -> Cx, z: C) -> C {
+        // SAFETY: pure libm functions on plain values.
+        let r = unsafe { f(Cx { re: z.re, im: z.im }) };
+        C::new(r.re, r.im)
+    }
+    pub fn cacos(z: C) -> C {
+        wrap(c_cacos, z)
+    }
+    pub fn csin(z: C) -> C {
+        wrap(c_csin, z)
+    }
+    pub fn csqrt(z: C) -> C {
+        wrap(c_csqrt, z)
+    }
+    pub fn cpow(a: C, b: C) -> C {
+        // SAFETY: pure libm function on plain values.
+        let r = unsafe { c_cpow(Cx { re: a.re, im: a.im }, Cx { re: b.re, im: b.im }) };
+        C::new(r.re, r.im)
     }
 }
 

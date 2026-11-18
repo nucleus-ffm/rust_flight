@@ -13,6 +13,8 @@ pub enum SurfaceConfig {
         kind: String,
         position: f64,
         base_radius: Option<f64>,
+        /// Ratio between the tip-sphere radius and the base radius (0..1).
+        bluffness: Option<f64>,
         power: Option<f64>,
         name: String,
     },
@@ -37,6 +39,15 @@ pub enum SurfaceConfig {
         radius: Option<f64>,
         name: String,
     },
+    /// Fins outlined by `(chordwise x, spanwise y)` points, root at y = 0.
+    FreeFormFins {
+        n: usize,
+        shape_points: Vec<(f64, f64)>,
+        position: f64,
+        cant_angle: f64,
+        radius: Option<f64>,
+        name: String,
+    },
     Tail {
         top_radius: f64,
         bottom_radius: f64,
@@ -53,6 +64,7 @@ impl SurfaceConfig {
             SurfaceConfig::NoseCone { position, .. }
             | SurfaceConfig::TrapezoidalFins { position, .. }
             | SurfaceConfig::EllipticalFins { position, .. }
+            | SurfaceConfig::FreeFormFins { position, .. }
             | SurfaceConfig::Tail { position, .. } => *position,
         }
     }
@@ -187,6 +199,172 @@ fn elliptical_geometry(root_chord: f64, span: f64, r: f64) -> FinGeometry {
     }
 }
 
+/// `_FreeFormGeometry.infer_dimensions`: (root_chord, span).
+fn free_form_dimensions(pts: &[(f64, f64)]) -> (f64, f64) {
+    let root_chord = (pts[0].0 - pts[pts.len() - 1].0).abs();
+    let ymax = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, |m, y| if y > m { y } else { m });
+    let ymin = pts.iter().map(|p| p.1).fold(f64::INFINITY, |m, y| if y < m { y } else { m });
+    (root_chord, ymax - ymin)
+}
+
+/// `_FreeFormGeometry.evaluate_geometrical_parameters`: the fin outline is
+/// swept by 40 spanwise stations. Returns the geometry and the CP
+/// (`mac_lead + 0.25 * mac_length`).
+fn free_form_geometry(pts: &[(f64, f64)], span: f64, radius: f64) -> (FinGeometry, f64) {
+    let mut af = 0.0;
+    for w in pts.windows(2) {
+        let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+        af += (y1 + y2) * (x1 - x2);
+    }
+    let af = af.abs() / 2.0;
+    assert!(af >= 1e-6, "Fin area is too small. Check the shape_points.");
+    let ar = 2.0 * span.pw(2.0) / af;
+    let tau = (span + radius) / radius;
+    let lift_interference_factor = 1.0 + 1.0 / tau;
+
+    const PPL: usize = 40; // points_per_line
+    let mut lead = [f64::INFINITY; PPL];
+    let mut trail = [f64::NEG_INFINITY; PPL];
+    let mut length = [0.0f64; PPL];
+    let clip_idx = |v: f64| ((v as i64).clamp(0, PPL as i64 - 1)) as usize; // int() then np.clip
+    for w in pts.windows(2) {
+        let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+        let mut prev = clip_idx(y1 / span * (PPL - 1) as f64);
+        let mut curr = clip_idx(y2 / span * (PPL - 1) as f64);
+        if prev > curr {
+            std::mem::swap(&mut prev, &mut curr);
+        }
+        for i in prev..=curr {
+            let y = i as f64 * span / (PPL - 1) as f64;
+            let x = if y1 != y2 {
+                let v = (y - y2) / (y1 - y2) * x1 + (y1 - y) / (y1 - y2) * x2;
+                v.max(x1.min(x2)).min(x1.max(x2)) // np.clip
+            } else {
+                x1
+            };
+            if x < lead[i] {
+                lead[i] = x; // Python min(lead, x)
+            }
+            if x > trail[i] {
+                trail[i] = x; // Python max(trail, x)
+            }
+            if y1 < y2 {
+                length[i] -= x;
+            } else {
+                length[i] += x;
+            }
+        }
+    }
+    for i in 0..PPL {
+        if !lead[i].is_finite() || !trail[i].is_finite() {
+            lead[i] = 0.0;
+            trail[i] = 0.0;
+        }
+        if length[i] < 0.0 || length[i].is_nan() {
+            length[i] = 0.0;
+        }
+        let max_chord = trail[i] - lead[i];
+        length[i] = length[i].min(max_chord); // np.minimum (no NaNs left)
+    }
+
+    let (mut total_area, mut mac_length, mut mac_lead, mut mac_span) = (0.0, 0.0, 0.0, 0.0);
+    let (mut cos_gamma_sum, mut rgc, mut rd_num, mut rd_den) = (0.0, 0.0, 0.0, 0.0);
+    let dy = span / (PPL - 1) as f64;
+    for i in 0..PPL {
+        let chord = trail[i] - lead[i];
+        let y = i as f64 * dy;
+        mac_length += chord * chord;
+        mac_span += y * chord;
+        mac_lead += lead[i] * chord;
+        total_area += chord;
+        rgc += length[i] * (radius + y).pw(2.0);
+        rd_num += radius.pw(3.0) * chord / (radius + y).pw(2.0);
+        rd_den += (radius + y) * chord;
+        if i > 0 {
+            let dx = (trail[i] + lead[i]) / 2.0 - (trail[i - 1] + lead[i - 1]) / 2.0;
+            cos_gamma_sum += dy / dx.hypot(dy);
+        }
+    }
+    mac_length *= dy;
+    mac_span *= dy;
+    mac_lead *= dy;
+    total_area *= dy;
+    rgc *= dy;
+    rd_num *= dy;
+    rd_den *= dy;
+    mac_length /= total_area;
+    mac_span /= total_area;
+    mac_lead /= total_area;
+    let cos_gamma = cos_gamma_sum / (PPL - 1) as f64;
+    let g = FinGeometry {
+        af,
+        ar,
+        gamma_c: cos_gamma.acos(),
+        yma: mac_span,
+        roll_geometrical_constant: rgc,
+        lift_interference_factor,
+        roll_damping_interference_factor: 1.0 + rd_num / rd_den,
+        roll_forcing_interference_factor: roll_forcing_interference_factor(tau),
+    };
+    (g, mac_lead + 0.25 * mac_length)
+}
+
+/// `NoseCone.y_nosecone` (radius as a function of distance from the tip),
+/// written on [`C`] so its complex-step derivative matches NumPy.
+fn nose_shape(kind: &str, br: f64, len: f64, power: Option<f64>) -> Function {
+    let one = C::real(1.0);
+    let zero = C::real(0.0);
+    // theta(x) = arccos(1 - 2 * max(min(x / L, 1), 0))
+    let theta = move |x: C| (one - (x / len).py_min(one).py_max(zero) * 2.0).acos();
+    match kind {
+        "conical" => Function::from_fn(move |x: C| x * br / len),
+        "lvhaack" => Function::from_fn(move |x: C| {
+            let t = theta(x);
+            C::real(br) * (t - (t * 2.0).sin() / 2.0 + t.sin().pw(3.0) / 3.0).pw(0.5) / PI.pw(0.5)
+        }),
+        "tangent" | "tangentogive" | "ogive" => {
+            let rho = (br.pw(2.0) + len.pw(2.0)) / (2.0 * br);
+            Function::from_fn(move |x: C| (C::real(rho.pw(2.0)) - (x - len).py_min(zero).pw(2.0)).sqrt() + (br - rho))
+        }
+        "elliptical" => Function::from_fn(move |x: C| C::real(br) * (one - ((x - len) / len).pw(2.0)).sqrt()),
+        "vonkarman" => Function::from_fn(move |x: C| {
+            let t = theta(x);
+            C::real(br) * (t - (t * 2.0).sin() / 2.0).pw(0.5) / PI.pw(0.5)
+        }),
+        "parabolic" => Function::from_fn(move |x: C| C::real(br) * ((x * 2.0 / len - (x / len).pw(2.0)) / 1.0)),
+        "powerseries" => {
+            let p = power.expect("power required for powerseries nose cone");
+            Function::from_fn(move |x: C| C::real(br) * (x / len).pw(p))
+        }
+        other => panic!("Nose Cone kind '{other}' not found"),
+    }
+}
+
+/// `NoseCone.evaluate_nose_shape`: with bluffness the tip is replaced by a
+/// sphere of radius `bluffness * base_radius`, tangent to the nose curve; the
+/// tangent point is found with `fsolve`. Returns the effective nose length
+/// (RocketPy only replaces the length if it changes by at least 1 mm).
+fn bluff_nose_length(kind_raw: &str, shape: &Function, br: f64, len: f64, bluffness: Option<f64>) -> f64 {
+    let Some(b) = bluffness.filter(|&b| b != 0.0) else {
+        return len;
+    };
+    let r_circle = b * br;
+    // x + y(x) * y'(x) (complex step on a NumPy float64)
+    let find_x_intercept = |x: f64| x + shape.get(x) * shape.differentiate_complex_step_np(x);
+    let find_radius = |x: f64| (shape.get(x).pw(2.0) + (x - find_x_intercept(x)).pw(2.0)).pw(0.5);
+    if kind_raw == "elliptical" {
+        let test_circle = (r_circle.pw(2.0) - (1e-03 - r_circle).pw(2.0)).sqrt();
+        if test_circle <= shape.get(1e-03) {
+            return len; // RocketPy warns: bluffness too small, effective bluffness 0
+        }
+    }
+    let x_init = crate::minpack::fsolve(&mut |x: &[f64]| vec![find_radius(x[0]) - r_circle], &[r_circle]).x[0];
+    let circle_center = find_x_intercept(x_init);
+    // nosecone_x[-1] = (L - (center - r)) * linspace(0, 1, 127)[-1] ** 3
+    let new_len = (len - (circle_center - r_circle)) * 1.0;
+    if (new_len - len).abs() >= 0.001 { new_len } else { len }
+}
+
 fn fin_num_correction(n: usize) -> f64 {
     let corrector = [2.37, 2.74, 2.99, 3.24];
     if (5..=8).contains(&n) { corrector[n - 5] } else { n as f64 / 2.0 }
@@ -245,11 +423,18 @@ impl AeroSurface {
     pub fn from_config(cfg: &SurfaceConfig, rocket_radius_default: f64) -> AeroSurface {
         let rot = Matrix::new([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]]);
         match cfg {
-            SurfaceConfig::NoseCone { length, kind, base_radius, power, name, .. } => {
+            SurfaceConfig::NoseCone { length, kind, base_radius, bluffness, power, name, .. } => {
                 let base_radius = base_radius.unwrap_or(rocket_radius_default);
                 let rocket_radius = base_radius;
                 let length = *length;
-                let k = match kind.replace(' ', "").to_lowercase().as_str() {
+                let kind_norm = kind.replace(' ', "").to_lowercase();
+                if kind_norm == "powerseries" && bluffness.is_some_and(|b| b != 0.0) {
+                    panic!("Parameter 'bluffness' must be None or 0 when using a nose cone kind 'powerseries'.");
+                }
+                if let Some(b) = bluffness {
+                    assert!((0.0..=1.0).contains(b), "Bluffness ratio of {b} is out of range. It must be between 0 and 1.");
+                }
+                let k = match kind_norm.as_str() {
                     "conical" => 2.0 / 3.0,
                     "lvhaack" => 0.563,
                     "tangent" | "tangentogive" | "ogive" => {
@@ -270,6 +455,9 @@ impl AeroSurface {
                     }
                     other => panic!("Nose Cone kind '{other}' not found"),
                 };
+                let shape = nose_shape(&kind_norm, base_radius, length, *power);
+                // k uses the nominal length; the CP uses the (bluffness-reduced) length.
+                let length = bluff_nose_length(kind, &shape, base_radius, length, *bluffness);
                 let radius_ratio = base_radius / rocket_radius;
                 let cla = 2.0 * radius_ratio.pw(2.0);
                 AeroSurface {
@@ -304,6 +492,12 @@ impl AeroSurface {
                 let r = radius.unwrap_or(rocket_radius_default);
                 let g = elliptical_geometry(*root_chord, *span, r);
                 fin_set(name.clone(), *n, r, *cant_angle, 0.288 * root_chord, g)
+            }
+            SurfaceConfig::FreeFormFins { n, shape_points, cant_angle, radius, name, .. } => {
+                let r = radius.unwrap_or(rocket_radius_default);
+                let (_root_chord, span) = free_form_dimensions(shape_points);
+                let (g, cpz) = free_form_geometry(shape_points, span, r);
+                fin_set(name.clone(), *n, r, *cant_angle, cpz, g)
             }
             SurfaceConfig::Tail { top_radius, bottom_radius, length, radius, name, .. } => {
                 let rr = radius.unwrap_or(rocket_radius_default);

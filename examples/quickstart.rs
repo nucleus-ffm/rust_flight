@@ -64,6 +64,7 @@ fn main() {
         kind: "vonKarman".into(),
         position: 1.278,
         base_radius: None,
+        bluffness: None,
         power: None,
         name: "Nose Cone".into(),
     });

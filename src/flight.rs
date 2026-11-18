@@ -7,7 +7,7 @@ use crate::environment::Environment;
 use crate::function::{Extrap, Function, Interp};
 use crate::ode::{Method, Status};
 use crate::solver::{Dense, Solver};
-use crate::rocket::Rocket;
+use crate::rocket::{Rocket, TriggerInput};
 use crate::tools::{
     calculate_cubic_hermite_coefficients, euler313_to_quaternions, find_root_linear_interpolation,
     find_roots_cubic_function,
@@ -684,20 +684,24 @@ impl<'a> Flight<'a> {
                 solver.set_t_bound(nodes[ni + 1].t);
                 solver.set_status(Status::Running);
 
-                // parachute triggers at regular nodes (time_overshoot = False)
+                // Parachute triggers at regular nodes (time_overshoot = False).
+                // RocketPy's inline loop in `__simulate` deploys every
+                // parachute that triggers at this node (u_dot at `self.t`);
+                // its second pass, `__check_and_handle_parachute_triggers`,
+                // re-evaluates the same pure triggers and then skips the
+                // already deployed ones, so it never changes the outcome.
                 let node_t = nodes[ni].t;
                 let node_paras = nodes[ni].parachutes.clone();
                 let mut triggered_here = false;
                 for p in node_paras {
                     let y = self.y_sol.clone();
-                    if self.evaluate_trigger(p, &y) && self.remaining_parachutes.contains(&p) {
+                    if self.remaining_parachutes.contains(&p) && self.evaluate_trigger(p, &y, self.t, derivative) {
                         self.deploy_parachute(p, node_t, pi, derivative);
                         nodes.truncate(ni + 1);
                         nodes.push(TimeNode { t: self.t, parachutes: vec![], y_sol: vec![] });
                         solver.set_status(Status::Finished);
                         self.parachute_events.push((self.t, p));
                         triggered_here = true;
-                        break;
                     }
                 }
                 if triggered_here {
@@ -906,16 +910,19 @@ impl<'a> Flight<'a> {
         true
     }
 
-    /// Pressure-based trigger evaluation (noise-free).
-    fn evaluate_trigger(&self, p: usize, y: &[f64]) -> bool {
+    /// `Flight._evaluate_parachute_trigger` with the (noise-free) pressure
+    /// signal of `__calculate_and_save_pressure_signals`. `u_dot` is
+    /// `derivative(t, y)`, computed only for triggers that ask for it.
+    fn evaluate_trigger(&self, p: usize, y: &[f64], t: f64, derivative: Derivative) -> bool {
         let chute = &self.rocket.parachutes[p];
         let pressure = self.env.pressure.get(y[2]);
-        let h = if chute.trigger_needs_height() {
+        let height = if chute.trigger_needs_height() {
             self.env.barometric_height.get(pressure) - self.env.elevation
         } else {
             0.0
         };
-        chute.triggered(pressure, h, y)
+        let u_dot = chute.trigger_needs_u_dot().then(|| self.dynamics().eval(derivative, t, y, None));
+        chute.triggered(&TriggerInput { pressure, height, state: y, u_dot: u_dot.as_deref() })
     }
 
     /// Remove parachute `p` and create the lag / inflated phases.
@@ -977,7 +984,7 @@ impl<'a> Flight<'a> {
                 if self.rocket.parachutes[p].trigger_falling_only() && is_ascending {
                     continue;
                 }
-                if !self.evaluate_trigger(p, &y) {
+                if !self.evaluate_trigger(p, &y, node_t, derivative) {
                     continue;
                 }
                 self.deploy_parachute(p, node_t, pi, derivative);

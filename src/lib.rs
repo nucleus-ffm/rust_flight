@@ -18,6 +18,7 @@ pub mod flight;
 pub mod function;
 pub mod lapack;
 pub mod lsoda;
+pub mod minpack;
 pub mod motor;
 pub mod ode;
 pub mod pymath;

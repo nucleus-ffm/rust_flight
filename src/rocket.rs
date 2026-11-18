@@ -8,6 +8,7 @@ use crate::motor::Motor;
 use crate::tools::parallel_axis_theorem_from_com;
 use crate::vector_matrix::{Matrix, Vector};
 use std::f64::consts::PI;
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub enum DragSource {
@@ -44,11 +45,51 @@ impl DragSource {
     }
 }
 
-#[derive(Clone, Debug)]
+/// Arguments RocketPy passes to a parachute trigger callable.
+pub struct TriggerInput<'a> {
+    /// Static pressure at the rocket's altitude (Pa; RocketPy adds parachute
+    /// noise, which is zero by default and not modelled here).
+    pub pressure: f64,
+    /// Barometric height above ground level from that pressure (m).
+    pub height: f64,
+    /// `[x, y, z, vx, vy, vz, e0, e1, e2, e3, w1, w2, w3]`.
+    pub state: &'a [f64],
+    /// State derivative `u_dot` (13 components); `Some` only for triggers
+    /// created with `needs_u_dot = true`.
+    pub u_dot: Option<&'a [f64]>,
+}
+
+/// User trigger function, see [`Trigger::custom`].
+pub type TriggerFn = dyn Fn(&TriggerInput) -> bool;
+
+#[derive(Clone)]
 pub enum Trigger {
     Apogee,
     /// Deploy when descending below this height above ground level.
     Height(f64),
+    /// A callable trigger (`trigger=func` in RocketPy). Like RocketPy it is
+    /// evaluated on ascent too and always gets the height.
+    Custom { func: Rc<TriggerFn>, needs_u_dot: bool },
+}
+
+impl Trigger {
+    /// Equivalent of passing a Python function as `trigger`. Set
+    /// `needs_u_dot` when the RocketPy function takes a `u_dot` (or `udot`,
+    /// `acc`, `acceleration`) parameter; RocketPy then evaluates the
+    /// derivative at the trigger time, otherwise `u_dot` is `None`.
+    pub fn custom(needs_u_dot: bool, func: impl Fn(&TriggerInput) -> bool + 'static) -> Trigger {
+        Trigger::Custom { func: Rc::new(func), needs_u_dot }
+    }
+}
+
+impl std::fmt::Debug for Trigger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Trigger::Apogee => write!(f, "Apogee"),
+            Trigger::Height(h) => write!(f, "Height({h})"),
+            Trigger::Custom { needs_u_dot, .. } => write!(f, "Custom {{ needs_u_dot: {needs_u_dot} }}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -100,18 +141,26 @@ impl Parachute {
         }
     }
 
+    /// `Parachute._trigger_falling_only`.
     pub fn trigger_falling_only(&self) -> bool {
-        true
+        !matches!(self.trigger, Trigger::Custom { .. })
     }
+    /// `Parachute._trigger_needs_height`.
     pub fn trigger_needs_height(&self) -> bool {
-        matches!(self.trigger, Trigger::Height(_))
+        !matches!(self.trigger, Trigger::Apogee)
+    }
+    /// Whether the trigger needs the state derivative (`_expects_udot`).
+    pub fn trigger_needs_u_dot(&self) -> bool {
+        matches!(self.trigger, Trigger::Custom { needs_u_dot: true, .. })
     }
 
-    /// Evaluate the trigger with (pressure, height AGL, state).
-    pub fn triggered(&self, _p: f64, h: f64, y: &[f64]) -> bool {
-        match self.trigger {
+    /// Evaluate the trigger (`Parachute.triggerfunc`).
+    pub fn triggered(&self, input: &TriggerInput) -> bool {
+        let y = input.state;
+        match &self.trigger {
             Trigger::Apogee => y[5] < 0.0,
-            Trigger::Height(trig) => y[5] < 0.0 && h < trig,
+            Trigger::Height(trig) => y[5] < 0.0 && input.height < *trig,
+            Trigger::Custom { func, .. } => func(input),
         }
     }
 }

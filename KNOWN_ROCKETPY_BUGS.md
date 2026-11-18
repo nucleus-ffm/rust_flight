@@ -85,17 +85,31 @@ specific configurations, **low** = cosmetic or edge case.
   then `__check_and_handle_parachute_triggers` over the same list (relevant with
   `time_overshoot=False`).
 - **Effect:** duplicate entries in the parachute pressure-signal history; the second pass
-  finds the parachute already removed. The Rust port evaluates once (no numerical
-  difference).
+  finds the parachute already removed. A user trigger function is therefore called twice
+  per node (visible if it has side effects, e.g. counters or logging). The Rust port
+  evaluates once; its `Trigger::custom` closures are `Fn`, so the outcome is the same.
 
 ### 10. Rail phase always uses power-on drag (low)
 - **Where:** `Flight.udot_rail1` uses `power_on_drag_7d` unconditionally; Rust:
   `Dynamics::udot_rail1`.
 - **Effect:** wrong drag curve only if the motor burns out before the rocket leaves the rail.
 
+### 11. Bluffness "too small" check is case-sensitive (low)
+- **Where:** `NoseCone.evaluate_nose_shape` checks `self.kind == "elliptical"` with the raw
+  string, while the shape itself is chosen from the normalized kind (spaces removed,
+  lowercase); Rust: `aero::bluff_nose_length`.
+- **Effect:** for `kind="Elliptical"`, a bluffness too small to touch the curve is not caught,
+  and fsolve runs on a tangency problem without a solution.
+
+### 12. FreeFormFins mix two spanwise station formulas (low)
+- **Where:** `_FreeFormGeometry.evaluate_geometrical_parameters` places stations at
+  `i * span / 39` when sweeping the outline but at `i * dy` (`dy = span / 39`) when
+  integrating; Rust: `aero::free_form_geometry`.
+- **Effect:** the two can differ by 1 ulp. Harmless numerically, but any port has to keep both.
+
 ## Notes
 - Items 1–3 are the strongest candidates for upstream reports. Minimal reproduction
   scripts are still to be written.
-- Not a RocketPy bug but relevant: RocketPy results are only reproducible to ~1e-5
-  across CPUs/BLAS builds (see item 2). Exact comparisons in `verify/` therefore use
+- Not a RocketPy bug but relevant: RocketPy results are only reproducible to ~1e-4–1e-3
+  across CPUs/BLAS builds (see item 2 and VERIFICATION.md). Exact comparisons in `verify/` therefore use
   `OPENBLAS_CORETYPE=Prescott`.

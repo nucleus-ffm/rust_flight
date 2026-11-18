@@ -56,6 +56,32 @@ def build_motor(spec):
     raise ValueError(kind)
 
 
+def custom_trigger(spec):
+    """Callable parachute triggers; twins of `custom_trigger` in src/scenario.rs.
+    The parameter names matter: RocketPy picks the arguments it passes by them."""
+    if not isinstance(spec, dict):
+        return spec
+    kind = spec["type"]
+    if kind == "descent_rate":
+        vz, height = spec["vz"], spec["height"]
+
+        def trigger(p, h, y):
+            return y[5] < vz and h < height
+    elif kind == "pressure":
+        pressure = spec["pressure"]
+
+        def trigger(p, h, y, sensors):
+            return y[5] < 0 and p > pressure
+    elif kind == "acceleration":
+        az = spec["az"]
+
+        def trigger(p, h, y, u_dot):
+            return y[5] < 0 and u_dot[5] > az
+    else:
+        raise ValueError(kind)
+    return trigger
+
+
 def build_rocket(spec, motor):
     rocket = Rocket(
         radius=spec["radius"],
@@ -95,7 +121,7 @@ def build_rocket(spec, motor):
         rocket.add_parachute(
             p["name"],
             cd_s=p["cd_s"],
-            trigger=p["trigger"],
+            trigger=custom_trigger(p["trigger"]),
             sampling_rate=p.get("sampling_rate", 100),
             lag=p.get("lag", 0),
             noise=(0, 0, 0),

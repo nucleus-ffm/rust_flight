@@ -152,16 +152,18 @@ fn drag(v: &Value) -> DragSource {
 
 fn surface(v: &Value) -> SurfaceConfig {
     let name = |d: &str| s_or(v, "name", d).to_string();
+    if v.get("airfoil").is_some_and(|a| !a.is_null()) {
+        panic!("fin airfoil lift curves are not supported");
+    }
     match v.get("type").and_then(Value::as_str).expect("surface type") {
         "nose" => {
-            if f_or(v, "bluffness", 0.0) != 0.0 {
-                panic!("non-zero nose cone bluffness is not supported");
-            }
             SurfaceConfig::NoseCone {
                 length: f(v, "length"),
                 kind: s_or(v, "kind", "ogive").to_string(),
                 position: f(v, "position"),
                 base_radius: opt_f(v, "base_radius"),
+                // Rocket.add_nose passes bluffness=0 by default
+                bluffness: Some(f_or(v, "bluffness", 0.0)),
                 power: opt_f(v, "power"),
                 name: name("Nose Cone"),
             }
@@ -182,6 +184,14 @@ fn surface(v: &Value) -> SurfaceConfig {
             n: f(v, "n") as usize,
             root_chord: f(v, "root_chord"),
             span: f(v, "span"),
+            position: f(v, "position"),
+            cant_angle: f_or(v, "cant_angle", 0.0),
+            radius: opt_f(v, "radius"),
+            name: name("Fins"),
+        },
+        "free_form_fins" => SurfaceConfig::FreeFormFins {
+            n: f(v, "n") as usize,
+            shape_points: points(&v["shape_points"]),
             position: f(v, "position"),
             cant_angle: f_or(v, "cant_angle", 0.0),
             radius: opt_f(v, "radius"),
@@ -233,6 +243,7 @@ pub fn build_rocket(spec: &Value, motor: Motor) -> Rocket {
             let trigger = match &p["trigger"] {
                 Value::String(s) if s.to_lowercase() == "apogee" => Trigger::Apogee,
                 Value::Number(n) => Trigger::Height(n.as_f64().unwrap()),
+                spec @ Value::Object(_) => custom_trigger(spec),
                 other => panic!("unsupported trigger {other}"),
             };
             rocket.add_parachute(Parachute::new(
@@ -259,6 +270,30 @@ pub fn build_rocket(spec: &Value, motor: Motor) -> Rocket {
         rocket.add_thrust_eccentricity(x, y);
     }
     rocket
+}
+
+/// Custom (callable) parachute triggers of the verification harness. Each
+/// type has a twin in `verify/run_rocketpy.py::custom_trigger` with the same
+/// Python signature, so the RocketPy wrapper passes the same arguments.
+fn custom_trigger(spec: &Value) -> Trigger {
+    match spec.get("type").and_then(Value::as_str).expect("custom trigger type") {
+        // def trigger(p, h, y): return y[5] < vz and h < height
+        "descent_rate" => {
+            let (vz, height) = (f(spec, "vz"), f(spec, "height"));
+            Trigger::custom(false, move |i| i.state[5] < vz && i.height < height)
+        }
+        // def trigger(p, h, y, sensors): return y[5] < 0 and p > pressure
+        "pressure" => {
+            let pressure = f(spec, "pressure");
+            Trigger::custom(false, move |i| i.state[5] < 0.0 && i.pressure > pressure)
+        }
+        // def trigger(p, h, y, u_dot): return y[5] < 0 and u_dot[5] > az
+        "acceleration" => {
+            let az = f(spec, "az");
+            Trigger::custom(true, move |i| i.state[5] < 0.0 && i.u_dot.expect("u_dot")[5] > az)
+        }
+        other => panic!("unsupported custom trigger type {other}"),
+    }
 }
 
 pub fn flight_config(spec: &Value, solver: Method) -> FlightConfig {

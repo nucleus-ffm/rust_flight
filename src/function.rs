@@ -827,6 +827,13 @@ impl Function {
         self.get_c(C::new(x, dx)).im / dx
     }
 
+    /// `differentiate_complex_step(x)` for a NumPy float64 `x`: the step
+    /// `x + 1e-200j` is then a NumPy complex128 (`np.float64 + complex`).
+    pub fn differentiate_complex_step_np(&self, x: f64) -> f64 {
+        let dx = 1e-200;
+        self.get_c(C::npc(x, dx)).im / dx
+    }
+
     /// Definite integral (analytic for arrays, adaptive Gauss-Kronrod otherwise).
     pub fn integral(&self, a: f64, b: f64) -> f64 {
         let (mut a, mut b) = (a, b);

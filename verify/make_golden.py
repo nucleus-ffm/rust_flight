@@ -10,11 +10,14 @@ reproduces, so only the outputs are stored (tests/data/golden.json).
 import json
 import math
 import os
+import warnings
 
 import numpy as np
+from rocketpy import Function, NoseCone
+from rocketpy.rocket.aero_surface import FreeFormFins
 from scipy.integrate import LSODA
 from scipy.linalg import lapack
-from rocketpy import Function
+from scipy.optimize import fsolve
 
 assert os.environ.get("OPENBLAS_CORETYPE") == "Prescott", "run with OPENBLAS_CORETYPE=Prescott"
 
@@ -84,6 +87,52 @@ while solver.status == "running":
 dense = solver.dense_output()
 tm = 0.5 * (solver.t_old + solver.t)
 out["lsoda_robertson"] = {"t": ts, "y": ys_, "dense_t": float(tm), "dense_y": dense(tm).tolist()}
+
+# NoseCone with bluffness (fsolve on the tip-sphere tangency, complex-step slopes)
+out["nose_bluffness"] = []
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    for kind in ("conical", "ogive", "tangent", "lvhaack", "elliptical", "vonkarman", "parabolic"):
+        for b in (0.0, 0.05, 0.1, 0.3, 0.6, 0.9):
+            nose = NoseCone(0.55829, kind, base_radius=0.0635, rocket_radius=0.0635, bluffness=b)
+            out["nose_bluffness"].append({"kind": kind, "bluffness": b, "length": float(nose.length),
+                                          "cpz": float(nose.cpz)})
+
+# FreeFormFins geometry -> CP, lift and roll coefficient derivatives
+machs = [0.0, 0.3, 0.75, 0.95, 1.3, 2.0]
+shapes = {
+    "trapezoid": [(0, 0), (0.08, 0.1), (0.12, 0.1), (0.12, 0)],
+    "swept6": [(0, 0), (0.05, 0.06), (0.09, 0.11), (0.13, 0.11), (0.14, 0.05), (0.15, 0)],
+    "clipped_delta": [(0, 0), (0.2, 0.08), (0.22, 0.08), (0.25, 0)],
+    "jagged": [(0, 0), (0.03, 0.05), (0.06, 0.02), (0.09, 0.07), (0.12, 0)],
+}
+out["free_form_fins"] = []
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    for name, pts in shapes.items():
+        for n, cant, radius in ((3, 0.0, 0.0635), (4, 0.5, 0.0635), (6, 1.0, 0.04)):
+            fins = FreeFormFins(n, pts, radius, cant_angle=cant)
+            out["free_form_fins"].append({
+                "shape": name, "points": [list(map(float, p)) for p in pts], "n": n, "cant": cant,
+                "radius": radius, "cpz": float(fins.cpz),
+                "clalpha": [float(fins.clalpha.get_value_opt(m)) for m in machs],
+                "clf_delta": [float(fins.roll_parameters[0].get_value_opt(m)) for m in machs],
+                "cld_omega": [float(fins.roll_parameters[1].get_value_opt(m)) for m in machs],
+            })
+out["fin_machs"] = machs
+
+# scipy.optimize.fsolve (MINPACK hybrd)
+fsolve_problems = {
+    "cosx": (lambda x: [math.cos(x[0]) - x[0]], [1.0]),
+    "cubic": (lambda x: [x[0] ** 3 - 2.0], [1.0]),
+    "sys2": (lambda x: [x[0] + 0.5 * (x[0] - x[1]) ** 3 - 1.0, 0.5 * (x[1] - x[0]) ** 3 + x[1]], [0.0, 0.0]),
+    "sys3": (lambda x: [x[0] ** 2 + x[1] ** 2 + x[2] ** 2 - 3.0, x[0] * x[1] - x[2],
+                        math.sin(x[0]) + x[2] - 1.0], [0.5, 1.5, 0.3]),
+}
+out["fsolve"] = {}
+for name, (fun, x0) in fsolve_problems.items():
+    x, info, ier, _ = fsolve(fun, x0, full_output=True)
+    out["fsolve"][name] = {"x": x.tolist(), "ier": int(ier)}
 
 os.makedirs("tests/data", exist_ok=True)
 with open("tests/data/golden.json", "w") as fh:
