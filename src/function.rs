@@ -13,7 +13,7 @@
 
 use crate::pymath::PyPow;
 use crate::complex::C;
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::fmt;
 use std::rc::Rc;
 
@@ -70,6 +70,8 @@ pub struct ArrayFn {
     pub extrap: Extrap,
     poly: Poly,
     cum: OnceCell<Vec<f64>>,
+    /// Last interval found (evaluations mostly move forward in time).
+    hint: Cell<usize>,
 }
 
 /// numpy.linspace(start, stop, num) with endpoint=True.
@@ -325,7 +327,7 @@ impl ArrayFn {
                 },
             }
         };
-        ArrayFn { x, y, interp, extrap, poly, cum: OnceCell::new() }
+        ArrayFn { x, y, interp, extrap, poly, cum: OnceCell::new(), hint: Cell::new(0) }
     }
 
     #[inline]
@@ -338,6 +340,32 @@ impl ArrayFn {
     }
 
     // ---------------- interpolator (polynomial pieces) ----------------
+    /// `interval_index(&self.x, xq)`, trying the last interval and its
+    /// successor before the binary search. Interval `j` is the answer
+    /// exactly when `x[j] < xq <= x[j + 1]` (open at the clamped ends).
+    #[inline]
+    fn find(&self, xq: f64) -> usize {
+        let x = &self.x;
+        let n = x.len();
+        if n < 2 {
+            return interval_index(x, xq);
+        }
+        let fits = |j: usize| (j == 0 || x[j] < xq) && (j == n - 2 || xq <= x[j + 1]);
+        let h = self.hint.get();
+        if h + 1 < n {
+            if fits(h) {
+                return h;
+            }
+            if h + 2 < n && fits(h + 1) {
+                self.hint.set(h + 1);
+                return h + 1;
+            }
+        }
+        let j = interval_index(x, xq);
+        self.hint.set(j);
+        j
+    }
+
     fn interp_eval(&self, xq: f64) -> f64 {
         self.interp_eval_v(xq, false)
     }
@@ -350,11 +378,11 @@ impl ArrayFn {
                 if slopes.is_empty() {
                     return self.y[0];
                 }
-                let i = interval_index(&self.x, xq);
+                let i = self.find(xq);
                 self.y[i] + slopes[i] * (xq - self.x[i])
             }
             Poly::Cubic { a, b, c, d } => {
-                let i = interval_index(&self.x, xq);
+                let i = self.find(xq);
                 let t = xq - self.x[i];
                 let t2 = if vec { t * t } else { t.pw(2.0) };
                 a[i] + b[i] * t + c[i] * t2 + d[i] * t.pw(3.0)
@@ -375,11 +403,11 @@ impl ArrayFn {
                 if slopes.is_empty() {
                     return C::real(self.y[0]);
                 }
-                let i = interval_index(&self.x, xq.re);
+                let i = self.find(xq.re);
                 C::npc(self.y[i], 0.0) + C::npc(slopes[i], 0.0) * (xq - self.x[i])
             }
             Poly::Cubic { a, b, c, d } => {
-                let i = interval_index(&self.x, xq.re);
+                let i = self.find(xq.re);
                 let t = xq - self.x[i];
                 C::npc(a[i], 0.0) + C::npc(b[i], 0.0) * t + C::npc(c[i], 0.0) * t.pw(2.0) + C::npc(d[i], 0.0) * t.pw(3.0)
             }
@@ -394,17 +422,23 @@ impl ArrayFn {
     }
 
     fn interp_deriv(&self, xq: f64) -> f64 {
+        self.interp_deriv_v(xq, false)
+    }
+
+    /// `vec = true`: NumPy-vectorized evaluation (`t**2` is `t*t`).
+    fn interp_deriv_v(&self, xq: f64, vec: bool) -> f64 {
         match &self.poly {
             Poly::Linear { slopes } => {
                 if slopes.is_empty() {
                     return 0.0;
                 }
-                slopes[interval_index(&self.x, xq)]
+                slopes[self.find(xq)]
             }
             Poly::Cubic { b, c, d, .. } => {
-                let i = interval_index(&self.x, xq);
+                let i = self.find(xq);
                 let t = xq - self.x[i];
-                b[i] + 2.0 * c[i] * t + 3.0 * d[i] * t.pw(2.0)
+                let t2 = if vec { t * t } else { t.pw(2.0) };
+                b[i] + 2.0 * c[i] * t + 3.0 * d[i] * t2
             }
             Poly::Polynomial { coeffs } => {
                 let dc: Vec<f64> = if coeffs.len() > 1 {
@@ -425,7 +459,7 @@ impl ArrayFn {
         match &self.poly {
             Poly::Linear { .. } => 0.0,
             Poly::Cubic { c, d, .. } => {
-                let i = interval_index(&self.x, xq);
+                let i = self.find(xq);
                 let t = xq - self.x[i];
                 2.0 * c[i] + 6.0 * d[i] * t
             }
@@ -483,14 +517,14 @@ impl ArrayFn {
                     return self.y[0] * (xq - self.x[0]);
                 }
                 let cum = self.cum();
-                let i = interval_index(&self.x, xq);
+                let i = self.find(xq);
                 let t = xq - self.x[i];
                 let t2 = if vec { t * t } else { t.pw(2.0) };
                 cum[i] + self.y[i] * t + slopes[i] * t2 / 2.0
             }
             Poly::Cubic { a, b, c, d } => {
                 let cum = self.cum();
-                let i = interval_index(&self.x, xq);
+                let i = self.find(xq);
                 let t = xq - self.x[i];
                 let t2 = if vec { t * t } else { t.pw(2.0) };
                 cum[i] + a[i] * t + b[i] * t2 / 2.0 + c[i] * t.pw(3.0) / 3.0 + d[i] * t.pw(4.0) / 4.0
@@ -602,6 +636,15 @@ impl ArrayFn {
     pub fn derivative(&self, xq: f64) -> f64 {
         if self.extrap == Extrap::Natural || (self.x_min() <= xq && xq <= self.x_max()) {
             self.interp_deriv(xq)
+        } else {
+            0.0
+        }
+    }
+
+    /// Vectorized evaluator derivative (`_evaluator.derivative(array)`).
+    pub fn derivative_vec(&self, xq: f64) -> f64 {
+        if self.extrap == Extrap::Natural || (self.x_min() <= xq && xq <= self.x_max()) {
+            self.interp_deriv_v(xq, true)
         } else {
             0.0
         }
@@ -891,6 +934,82 @@ impl Function {
         Function::from_sorted(xs, ys, Some(interp), Some(extrap))
     }
 
+    /// `integral_function(lower, upper, datapoints)` for array sources:
+    /// `definite_integral(lower, linspace(lower, upper, datapoints))`.
+    pub fn integral_function_between(&self, lower: f64, upper: f64, datapoints: usize) -> Function {
+        let arr = self.array().expect("integral_function_between needs an array source");
+        let xs = linspace(lower, upper, datapoints);
+        let base = arr.integral(lower);
+        let ys = xs.iter().map(|&x| arr.integral_vec(x) - base).collect();
+        Function::from_sorted(xs, ys, None, None)
+    }
+
+    /// `Function.compose(func)` (`self @ func`): for two arrays the result
+    /// lives on `func`'s grid with `self`'s interpolation; panics like
+    /// RocketPy when `func`'s image leaves `self`'s domain.
+    pub fn compose(&self, inner: &Function) -> Function {
+        match (self, inner) {
+            (Function::Array(a), Function::Array(b)) => {
+                let (lo, hi) = (inner.y_min(), inner.y_max());
+                if lo < a.x_min() || hi > a.x_max() {
+                    panic!(
+                        "Input Function image ({lo}, {hi}) must be within the domain of the Function ({}, {}).",
+                        a.x_min(),
+                        a.x_max()
+                    );
+                }
+                Function::from_sorted(b.x.clone(), self.get_vectorized(&b.y), Some(a.interp), Some(a.extrap))
+            }
+            _ => {
+                let (f, g) = (self.clone(), inner.clone());
+                Function::from_fn(move |x| f.get_c(g.get_c(x)))
+            }
+        }
+    }
+
+    /// `Function.identity_function()`.
+    pub fn identity_function(&self) -> Function {
+        match self {
+            Function::Array(a) => Function::from_sorted(a.x.clone(), a.x.clone(), Some(Interp::Linear), Some(Extrap::Natural)),
+            _ => Function::from_fn(|x| x),
+        }
+    }
+
+    /// `Function.max` / `Function.min` (of the y values).
+    pub fn y_max(&self) -> f64 {
+        self.y_array().iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+    }
+    pub fn y_min(&self) -> f64 {
+        self.y_array().iter().cloned().fold(f64::INFINITY, f64::min)
+    }
+
+    /// `Function.average(lower, upper)`.
+    pub fn average(&self, lower: f64, upper: f64) -> f64 {
+        self.integral(lower, upper) / (upper - lower)
+    }
+
+    /// `Function.derivative_function()` (first order).
+    pub fn derivative_function(&self) -> Function {
+        match self {
+            Function::Scalar(_) => Function::constant(0.0),
+            Function::Array(a) => {
+                let ys = a.x.iter().map(|&x| a.derivative_vec(x)).collect();
+                Function::from_sorted(a.x.clone(), ys, Some(a.interp), Some(a.extrap))
+            }
+            Function::Callable(_) => {
+                let f = self.clone();
+                Function::from_real_fn(move |x| f.differentiate(x, 1e-6, 1))
+            }
+        }
+    }
+
+    /// Copy of an array Function with new y values (RocketPy code that
+    /// edits `y_array` in place and then calls `set_interpolation()` /
+    /// `set_extrapolation()`).
+    pub fn with_y(&self, y: Vec<f64>, interp: Interp, extrap: Extrap) -> Function {
+        Function::from_sorted(self.x_array().to_vec(), y, Some(interp), Some(extrap))
+    }
+
     /// `inverse_function()` for array sources.
     pub fn inverse_function(&self) -> Function {
         let a = self.array().expect("inverse_function needs an array source");
@@ -1029,6 +1148,26 @@ impl Function {
     pub fn rdivs(&self, s: f64) -> Function {
         self.rop_scalar(s, Op::Div)
     }
+}
+
+/// Two-column CSV as read by `Function("file.csv")`: optional single-line
+/// header, comma separated.
+pub fn load_csv_points(path: &str) -> Vec<(f64, f64)> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
+    let mut pts = vec![];
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let cols: Result<Vec<f64>, _> = line.split(',').map(|c| c.trim().parse::<f64>()).collect();
+        match cols {
+            Ok(c) if c.len() == 2 => pts.push((c[0], c[1])),
+            Err(_) if i == 0 => continue, // header line
+            _ => panic!("unsupported CSV line in {path}: {line}"),
+        }
+    }
+    pts
 }
 
 /// Adaptive Gauss-Kronrod (7-15) quadrature (stand-in for scipy.integrate.quad).

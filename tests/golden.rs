@@ -167,6 +167,7 @@ fn free_form_fins_match_rocketpy() {
             position: 0.0,
             cant_angle: case["cant"].as_f64().unwrap(),
             radius: Some(radius),
+            airfoil: None,
             name: "Fins".into(),
         };
         let fins = AeroSurface::from_config(&cfg, radius);

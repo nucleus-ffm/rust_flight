@@ -3,30 +3,57 @@
 A Rust port of the physics core of [RocketPy](https://github.com/RocketPy-Team/RocketPy)
 1.13.0, the 6-DOF rocket trajectory simulator.
 
-- **Bit-identical to RocketPy.** All 8 test scenarios × 4 ODE solvers reproduce RocketPy
+- **Bit-identical to RocketPy.** All 10 test scenarios × 4 ODE solvers reproduce RocketPy
   exactly: every integration step, every state component and every derived output, when
-  RocketPy runs with OpenBLAS's no-FMA kernel (`OPENBLAS_CORETYPE=Prescott`). Against
-  RocketPy's default kernel on this machine, the differences equal RocketPy's own variation
-  between BLAS kernels. See [VERIFICATION.md](VERIFICATION.md).
-- **About 64× faster** per flight (40–93× across the test set);
-  details in [Performance](VERIFICATION.md#performance).
-- Pure Rust, no Python or BLAS needed at run time. Dependencies: `serde`, `serde_json`.
+  RocketPy runs with OpenBLAS's no-FMA kernel (`OPENBLAS_CORETYPE=Prescott`). So do five
+  real-world competition scripts (solid and hybrid motors) converted from RocketPy, and
+  randomly sampled Monte Carlo runs. Against RocketPy's default kernel on this machine, the
+  differences equal RocketPy's own variation between BLAS kernels. See
+  [VERIFICATION.md](VERIFICATION.md).
+- **Fast:** about 145× faster than RocketPy per flight (75–215×). Monte Carlo: 1000 dispersed flights in 5 s on a laptop, about
+  350× faster than RocketPy's `MonteCarlo`.
+  Details in [Performance](VERIFICATION.md#performance).
+- **Converter:** `tools/rocketpy_to_toml.py` turns an existing RocketPy script into a
+  scenario file for the Rust port.
+- **Optional fixes** for 12 RocketPy bugs found during the port
+  ([KNOWN_ROCKETPY_BUGS.md](KNOWN_ROCKETPY_BUGS.md)); off by default.
+- Pure Rust, no Python or BLAS needed at run time.
 
 ## What is ported
 
 | RocketPy | Rust module |
 |---|---|
-| `Function` (linear, spline, akima, pchip, polynomial; constant/natural/zero extrapolation; arithmetic, derivatives, integrals) | `function` |
+| `Function` (linear, spline, akima, pchip, polynomial; constant/natural/zero extrapolation; arithmetic, composition, derivatives, integrals) | `function` |
 | `Environment` (ISA standard atmosphere, custom pressure/temperature/wind profiles, Somigliana gravity, Earth rotation, datums) | `environment` |
-| `GenericMotor`, `SolidMotor` (grain-burn ODE), `.eng` files | `motor` |
-| `Rocket`, `NoseCone` (all kinds, incl. bluffness), `TrapezoidalFins`, `EllipticalFins`, `FreeFormFins`, `Tail`, rail buttons, eccentricities, `Parachute` (apogee, height and custom trigger functions) | `rocket`, `aero` |
+| `GenericMotor`, `SolidMotor` (grain-burn ODE), `LiquidMotor`, `HybridMotor`, `.eng`/`.csv` thrust curves | `motor` |
+| `MassFlowRateBasedTank`, `MassBasedTank`, `LevelBasedTank`, `UllageBasedTank`, `CylindricalTank` (with/without spherical caps), `SphericalTank`, `Fluid` (constant density) | `tank` |
+| `Rocket`, `NoseCone` (all kinds, incl. bluffness), `TrapezoidalFins`, `EllipticalFins`, `FreeFormFins` (with airfoil lift curves), `Tail`, rail buttons, eccentricities, `Parachute` (apogee, height and custom trigger functions) | `rocket`, `aero` |
 | SciPy `RK23`, `RK45`, `DOP853`, `LSODA` incl. step control and dense output; `fsolve` (MINPACK `hybrd`) | `ode`, `lsoda`, `solver`, `minpack` |
 | `Flight` (rail, powered and coasting 6-DOF, parachute phases, apogee/impact events, derived outputs) | `flight` |
+| `MonteCarlo` (dispersion analysis, parallel) | `montecarlo` |
 
-Not ported (yet): air brakes/controllers/sensors, airfoil lift curves for fins, liquid and
-hybrid motors, 3-DOF mode, weather data downloads, Monte Carlo, plots. See [STATUS.md](STATUS.md).
+Not ported (yet): air brakes/controllers/sensors, temperature/pressure-dependent fluid
+densities and custom tank geometries, parachute noise, 3-DOF mode, weather data
+downloads/files, plots. See [STATUS.md](STATUS.md).
 
 ## Usage
+
+### From an existing RocketPy script
+
+```sh
+.venv/bin/python tools/rocketpy_to_toml.py my_rocket.py -o my_rocket.toml
+./target/release/verify_rs my_rocket.toml auto out.json      # fly it, write all results
+./target/release/montecarlo my_rocket.toml --runs 1000       # after adding a [montecarlo] section
+```
+
+The converter runs the script unchanged (plots disabled), records every RocketPy object it
+creates and writes the (last) `Flight` with its rocket, motor and environment. Thrust
+curves, tank inputs (including Python lambdas), drag and airfoil tables are written as the
+data RocketPy actually used, so the TOML file is self-contained and flies bit-identically.
+Things that cannot be expressed as data (parachute triggers written in Python, weather
+files, ...) are rejected with a message.
+
+### From Rust
 
 ```sh
 cargo run --release --example quickstart
@@ -61,23 +88,69 @@ let main = Trigger::custom(false, |i| i.state[5] < -15.0 && i.height < 900.0);
 let drogue = Trigger::custom(true, |i| i.state[5] < 0.0 && i.u_dot.unwrap()[5] > -9.0);
 ```
 
-The configuration structs use RocketPy's parameter names and units. Rockets can also be
-described in JSON (`scenarios/*.json`) and loaded with `scenario::load`. That is the
-format the verification harness feeds to both RocketPy and the Rust port:
+The configuration structs use RocketPy's parameter names and units.
+
+### Scenario files (TOML or JSON)
+
+The same description the converter writes can be written by hand; `scenario::load` reads
+`.toml` and `.json`. See `scenarios/*.json` (e.g. `liquid_three_tanks.json` for a liquid
+motor with three tanks, `hybrid_airfoil.json` for a hybrid) and
+[`examples/montecarlo_calisto.toml`](examples/montecarlo_calisto.toml).
+
+### Monte Carlo
+
+Add a `[montecarlo]` section listing the inputs to vary (any number in the scenario, by
+dotted path), then run the `montecarlo` binary:
+
+```toml
+[montecarlo]
+runs = 1000
+seed = 42
+
+[[montecarlo.vary]]
+path = "rocket.mass"
+std = 0.5                                # normal(nominal, 0.5)
+
+[[montecarlo.vary]]
+path = "rocket.parachutes[0].cd_s"
+rel_std = 0.1                            # normal(nominal, 10 %)
+
+[[montecarlo.vary]]
+path = "environment.atmosphere.wind_u"
+scale_std = 0.3                          # whole wind profile x normal(1, 0.3)
+```
 
 ```sh
-./target/release/verify_rs scenarios/calisto_solid.json LSODA out.json
+cargo run --release --bin montecarlo -- examples/montecarlo_calisto.toml --csv out/mc.csv
 ```
+
+It prints statistics (mean, std, percentiles) of apogee, impact point, speeds, stability and
+the 1-σ impact ellipse, and writes one CSV row per run. All cores are used; results do not
+depend on the number of threads. `--dump RUN file.json` writes the sampled scenario of one
+run, which can be re-flown with RocketPy (`verify/run_rocketpy.py`).
+
+### Correcting RocketPy bugs
+
+By default the port reproduces RocketPy exactly, bugs included. `corrections = "all"` in a
+scenario file (or `--corrections=all` for `verify_rs` / `montecarlo`) switches on fixes for
+the issues listed in [KNOWN_ROCKETPY_BUGS.md](KNOWN_ROCKETPY_BUGS.md); individual fixes can
+be selected by name (`[corrections]` table or `--corrections=flag1,flag2`). From Rust:
+`FlightConfig { corrections: Corrections::all(), .. }`, `Motor::with_corrections`,
+`Environment::with_corrections`, `rocket.corrections`.
 
 ## Verifying against RocketPy
 
-Needs a Python venv with `rocketpy==1.13.0` in `.venv/`:
+Needs a Python venv with `rocketpy==1.13.0` (plus `pyyaml`, `multiprocess` for some
+scripts) in `.venv/`:
 
 ```sh
 cargo build --release
-cargo test --release                      # unit + bit-exact golden tests
+cargo test --release                      # unit, golden and tank/motor tests
 .venv/bin/python verify/summary.py        # all scenarios × solvers vs stored references
 .venv/bin/python verify/benchmark.py      # run-time comparison
+.venv/bin/python verify/bench_montecarlo.py           # Monte Carlo run time
+.venv/bin/python verify/corrections_effect.py         # effect of each correction
+OPENBLAS_CORETYPE=Prescott .venv/bin/python verify/run_real_world.py PATH/TO/sim_scripts
 ```
 
 Regenerate a reference:
@@ -87,11 +160,12 @@ Regenerate a reference:
 
 | Path | Contents |
 |---|---|
-| `src/` | the library; `src/bin/verify_rs.rs`, `src/bin/bench_rs.rs` harness binaries |
-| `examples/` | usage example |
-| `tests/golden.rs`, `tests/data/` | bit-exact tests against NumPy/SciPy/RocketPy (`verify/make_golden.py`) |
+| `src/` | the library; binaries `verify_rs` (fly a scenario), `montecarlo`, `bench_rs` |
+| `tools/rocketpy_to_toml.py` | RocketPy script → scenario converter |
+| `examples/` | usage example, Monte Carlo example, profiler |
+| `tests/` | unit, golden (NumPy/SciPy/RocketPy), tank/motor, correction and Monte Carlo tests |
 | `scenarios/` | shared scenario definitions |
 | `reference/nofma/`, `reference/native/` | RocketPy results with OpenBLAS no-FMA / default kernel |
-| `verify/` | Python harness, comparison, benchmark, BLAS kernel models |
+| `verify/` | Python harness, comparison, benchmarks, BLAS kernel models, golden-data generators |
 | `third_party/` | the OpenBLAS / SciPy sources whose operation order is reproduced |
-| `KNOWN_ROCKETPY_BUGS.md` | RocketPy issues found during the port (reproduced on purpose) |
+| `KNOWN_ROCKETPY_BUGS.md` | RocketPy issues found during the port and the optional fixes |

@@ -1,0 +1,232 @@
+{
+ "name": "liquid_three_tanks",
+ "environment": {
+  "latitude": 39.39,
+  "longitude": -8.29,
+  "elevation": 123.9,
+  "atmosphere": {
+   "type": "custom_atmosphere",
+   "temperature": 298.15,
+   "wind_u": [
+    [
+     0,
+     -1.5
+    ],
+    [
+     1000,
+     -5
+    ]
+   ],
+   "wind_v": [
+    [
+     0,
+     -0.5
+    ],
+    [
+     1000,
+     -2
+    ]
+   ]
+  }
+ },
+ "motor": {
+  "type": "liquid",
+  "thrust_source": "data/liquid_thrust.csv",
+  "interpolation_method": "linear",
+  "dry_mass": 9.0,
+  "dry_inertia": [
+   1.6,
+   1.6,
+   0.03
+  ],
+  "nozzle_radius": 0.045,
+  "center_of_dry_mass_position": 0.9,
+  "nozzle_position": 0,
+  "burn_time": 4.0,
+  "tanks": [
+   {
+    "position": 1.0,
+    "tank": {
+     "type": "mass",
+     "name": "fuel",
+     "geometry": {
+      "type": "spherical",
+      "radius": 0.11
+     },
+     "flux_time": [
+      0.0,
+      4.0
+     ],
+     "liquid_density": 789.0,
+     "gas_density": 2.5,
+     "liquid_mass": [
+      [
+       0,
+       4.0
+      ],
+      [
+       1.0,
+       3.05
+      ],
+      [
+       2.5,
+       1.55
+      ],
+      [
+       4.0,
+       0.05
+      ]
+     ],
+     "gas_mass": 0.0005,
+     "discretize": 100
+    }
+   },
+   {
+    "position": 1.75,
+    "tank": {
+     "type": "level",
+     "name": "lox",
+     "geometry": {
+      "type": "cylindrical",
+      "radius": 0.075,
+      "height": 0.7,
+      "spherical_caps": true
+     },
+     "flux_time": 4.0,
+     "liquid_density": 1141.0,
+     "gas_density": 6.0,
+     "liquid_height": [
+      [
+       0,
+       0.25
+      ],
+      [
+       2.0,
+       -0.05
+      ],
+      [
+       4.0,
+       -0.33
+      ]
+     ],
+     "discretize": 100
+    }
+   },
+   {
+    "position": 2.35,
+    "tank": {
+     "type": "mass_flow_rate",
+     "name": "press",
+     "geometry": {
+      "type": "cylindrical",
+      "radius": 0.05,
+      "height": 0.4,
+      "spherical_caps": true
+     },
+     "flux_time": 4.0,
+     "liquid_density": 1000.0,
+     "gas_density": 180.0,
+     "initial_liquid_mass": 0.0,
+     "initial_gas_mass": 0.4,
+     "liquid_mass_flow_rate_in": 0,
+     "liquid_mass_flow_rate_out": 0,
+     "gas_mass_flow_rate_in": 0,
+     "gas_mass_flow_rate_out": [
+      [
+       0,
+       0.12
+      ],
+      [
+       4.0,
+       0.07
+      ]
+     ],
+     "discretize": 100
+    }
+   }
+  ]
+ },
+ "rocket": {
+  "radius": 0.08,
+  "mass": 22.0,
+  "inertia": [
+   18.0,
+   18.0,
+   0.08
+  ],
+  "power_off_drag": "data/powerOffDragCurve.csv",
+  "power_on_drag": "data/powerOnDragCurve.csv",
+  "center_of_mass_without_motor": 1.4,
+  "coordinate_system_orientation": "nose_to_tail",
+  "motor_position": 3.6,
+  "rail_buttons": {
+   "upper_button_position": 2.2,
+   "lower_button_position": 3.4
+  },
+  "surfaces": [
+   {
+    "type": "nose",
+    "length": 0.65,
+    "kind": "ogive",
+    "position": 0
+   },
+   {
+    "type": "elliptical_fins",
+    "n": 4,
+    "root_chord": 0.3,
+    "span": 0.13,
+    "position": 3.25,
+    "airfoil": [
+     [
+      [
+       0,
+       0
+      ],
+      [
+       0.05,
+       0.29
+      ],
+      [
+       0.1,
+       0.56
+      ],
+      [
+       0.15,
+       0.8
+      ],
+      [
+       0.2,
+       0.98
+      ],
+      [
+       0.25,
+       1.05
+      ]
+     ],
+     "radians"
+    ]
+   }
+  ],
+  "parachutes": [
+   {
+    "name": "main",
+    "cd_s": 7.5,
+    "trigger": 400,
+    "sampling_rate": 105,
+    "lag": 0.5
+   },
+   {
+    "name": "drogue",
+    "cd_s": 0.6,
+    "trigger": "apogee",
+    "sampling_rate": 105,
+    "lag": 1
+   }
+  ]
+ },
+ "flight": {
+  "rail_length": 12,
+  "inclination": 82,
+  "heading": 150
+ }
+}

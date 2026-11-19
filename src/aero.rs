@@ -2,7 +2,8 @@
 
 use crate::pymath::PyPow;
 use crate::complex::C;
-use crate::function::Function;
+use crate::corrections::Corrections;
+use crate::function::{Function, Interp};
 use crate::vector_matrix::{Matrix, Vector};
 use std::f64::consts::PI;
 
@@ -28,6 +29,7 @@ pub enum SurfaceConfig {
         sweep_length: Option<f64>,
         sweep_angle: Option<f64>,
         radius: Option<f64>,
+        airfoil: Option<Airfoil>,
         name: String,
     },
     EllipticalFins {
@@ -37,6 +39,7 @@ pub enum SurfaceConfig {
         position: f64,
         cant_angle: f64,
         radius: Option<f64>,
+        airfoil: Option<Airfoil>,
         name: String,
     },
     /// Fins outlined by `(chordwise x, spanwise y)` points, root at y = 0.
@@ -46,6 +49,7 @@ pub enum SurfaceConfig {
         position: f64,
         cant_angle: f64,
         radius: Option<f64>,
+        airfoil: Option<Airfoil>,
         name: String,
     },
     Tail {
@@ -56,6 +60,28 @@ pub enum SurfaceConfig {
         radius: Option<f64>,
         name: String,
     },
+}
+
+/// Fin airfoil lift curve: `airfoil=(source, "degrees" | "radians")`.
+#[derive(Clone, Debug)]
+pub struct Airfoil {
+    /// (angle of attack, lift coefficient) points.
+    pub points: Vec<(f64, f64)>,
+    /// Angles in degrees (else radians).
+    pub degrees: bool,
+}
+
+impl Airfoil {
+    /// `clalpha2D_incompressible` of `_BaseFin.evaluate_single_fin_lift_coefficient`:
+    /// the lift-curve slope at 0.001 (linear interpolation), per radian.
+    fn clalpha2d_incompressible(&self) -> f64 {
+        let cl = Function::from_points(&self.points, Some(Interp::Linear), None);
+        let mut c = cl.differentiate(0.001, 0.001, 1);
+        if self.degrees {
+            c *= 180.0 / PI;
+        }
+        c
+    }
 }
 
 impl SurfaceConfig {
@@ -83,6 +109,8 @@ pub struct AeroSurface {
     pub name: String,
     pub reference_area: f64,
     pub reference_length: f64,
+    /// `reference_length ** 2` (precomputed, same value as computing it per call).
+    pub reference_length_sq: f64,
     pub rocket_radius: f64,
     pub cpx: f64,
     pub cpy: f64,
@@ -379,10 +407,11 @@ fn fin_set(
     cant_angle: f64,
     cpz: f64,
     g: FinGeometry,
+    airfoil: Option<&Airfoil>,
 ) -> AeroSurface {
     let reference_area = PI * rocket_radius.pw(2.0);
     let reference_length = 2.0 * rocket_radius;
-    let clalpha2d_incompressible = 2.0 * PI;
+    let clalpha2d_incompressible = airfoil.map_or(2.0 * PI, Airfoil::clalpha2d_incompressible);
     // clalpha2D = Function(lambda mach: cl2d_inc / beta(mach))
     let clalpha2d = Function::from_real_fn(move |m| clalpha2d_incompressible / beta(m));
     // planform_correlation_parameter = 2*pi*AR / (clalpha2D * cos(gamma_c))
@@ -409,6 +438,7 @@ fn fin_set(
         name,
         reference_area,
         reference_length,
+        reference_length_sq: reference_length.pw(2.0),
         rocket_radius,
         cpx: 0.0,
         cpy: 0.0,
@@ -421,6 +451,11 @@ fn fin_set(
 
 impl AeroSurface {
     pub fn from_config(cfg: &SurfaceConfig, rocket_radius_default: f64) -> AeroSurface {
+        AeroSurface::from_config_with(cfg, rocket_radius_default, Corrections::rocketpy())
+    }
+
+    /// As [`AeroSurface::from_config`], with optional corrections (#11).
+    pub fn from_config_with(cfg: &SurfaceConfig, rocket_radius_default: f64, corr: Corrections) -> AeroSurface {
         let rot = Matrix::new([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]]);
         match cfg {
             SurfaceConfig::NoseCone { length, kind, base_radius, bluffness, power, name, .. } => {
@@ -457,13 +492,15 @@ impl AeroSurface {
                 };
                 let shape = nose_shape(&kind_norm, base_radius, length, *power);
                 // k uses the nominal length; the CP uses the (bluffness-reduced) length.
-                let length = bluff_nose_length(kind, &shape, base_radius, length, *bluffness);
+                let kind_check = if corr.bluffness_kind_case { kind_norm.as_str() } else { kind.as_str() };
+                let length = bluff_nose_length(kind_check, &shape, base_radius, length, *bluffness);
                 let radius_ratio = base_radius / rocket_radius;
                 let cla = 2.0 * radius_ratio.pw(2.0);
                 AeroSurface {
                     name: name.clone(),
                     reference_area: PI * rocket_radius.pw(2.0),
                     reference_length: 2.0 * rocket_radius,
+                    reference_length_sq: (2.0 * rocket_radius).pw(2.0),
                     rocket_radius,
                     cpx: 0.0,
                     cpy: 0.0,
@@ -474,7 +511,7 @@ impl AeroSurface {
                 }
             }
             SurfaceConfig::TrapezoidalFins {
-                n, root_chord, tip_chord, span, cant_angle, sweep_length, sweep_angle, radius, name, ..
+                n, root_chord, tip_chord, span, cant_angle, sweep_length, sweep_angle, radius, airfoil, name, ..
             } => {
                 let r = radius.unwrap_or(rocket_radius_default);
                 let sweep_length = match (sweep_length, sweep_angle) {
@@ -486,18 +523,18 @@ impl AeroSurface {
                 let g = trapezoidal_geometry(*root_chord, *tip_chord, *span, r, sweep_length);
                 let (cr, ct) = (*root_chord, *tip_chord);
                 let cpz = (sweep_length / 3.0) * ((cr + 2.0 * ct) / (cr + ct)) + (1.0 / 6.0) * (cr + ct - cr * ct / (cr + ct));
-                fin_set(name.clone(), *n, r, *cant_angle, cpz, g)
+                fin_set(name.clone(), *n, r, *cant_angle, cpz, g, airfoil.as_ref())
             }
-            SurfaceConfig::EllipticalFins { n, root_chord, span, cant_angle, radius, name, .. } => {
+            SurfaceConfig::EllipticalFins { n, root_chord, span, cant_angle, radius, airfoil, name, .. } => {
                 let r = radius.unwrap_or(rocket_radius_default);
                 let g = elliptical_geometry(*root_chord, *span, r);
-                fin_set(name.clone(), *n, r, *cant_angle, 0.288 * root_chord, g)
+                fin_set(name.clone(), *n, r, *cant_angle, 0.288 * root_chord, g, airfoil.as_ref())
             }
-            SurfaceConfig::FreeFormFins { n, shape_points, cant_angle, radius, name, .. } => {
+            SurfaceConfig::FreeFormFins { n, shape_points, cant_angle, radius, airfoil, name, .. } => {
                 let r = radius.unwrap_or(rocket_radius_default);
                 let (_root_chord, span) = free_form_dimensions(shape_points);
                 let (g, cpz) = free_form_geometry(shape_points, span, r);
-                fin_set(name.clone(), *n, r, *cant_angle, cpz, g)
+                fin_set(name.clone(), *n, r, *cant_angle, cpz, g, airfoil.as_ref())
             }
             SurfaceConfig::Tail { top_radius, bottom_radius, length, radius, name, .. } => {
                 let rr = radius.unwrap_or(rocket_radius_default);
@@ -509,6 +546,7 @@ impl AeroSurface {
                     name: name.clone(),
                     reference_area: PI * rr.pw(2.0),
                     reference_length: 2.0 * rr,
+                    reference_length_sq: (2.0 * rr).pw(2.0),
                     rocket_radius: rr,
                     cpx: 0.0,
                     cpy: 0.0,
@@ -536,13 +574,17 @@ impl AeroSurface {
         let (mut m1, mut m2) = (0.0, 0.0);
         let cpz = cp.z;
         let (vx, vy, vz) = (stream_velocity.x, stream_velocity.y, stream_velocity.z);
-        if vx.pw(2.0) + vy.pw(2.0) != 0.0 {
+        // (each power below is computed once; RocketPy evaluates the same
+        // expressions twice, with identical results)
+        let vxy2 = vx.pw(2.0) + vy.pw(2.0);
+        let speed2 = stream_speed.pw(2.0);
+        if vxy2 != 0.0 {
             let vzn = vz / stream_speed;
             if -vzn < 1.0 {
                 let attack_angle = (-vzn).acos();
                 let c_lift = self.clalpha.get(stream_mach) * attack_angle;
-                let lift = 0.5 * rho * (stream_speed.pw(2.0)) * self.reference_area * c_lift;
-                let lift_dir_norm = (vx.pw(2.0) + vy.pw(2.0)).pw(0.5);
+                let lift = 0.5 * rho * speed2 * self.reference_area * c_lift;
+                let lift_dir_norm = vxy2.pw(0.5);
                 let lift_xb = lift * (vx / lift_dir_norm);
                 let lift_yb = lift * (vy / lift_dir_norm);
                 r1 = lift_xb;
@@ -553,14 +595,14 @@ impl AeroSurface {
         }
         let mut m3 = 0.0;
         if let Some(roll) = &self.roll {
-            let m3_forcing = (1.0 / 2.0 * rho * stream_speed.pw(2.0))
+            let m3_forcing = (1.0 / 2.0 * rho * speed2)
                 * self.reference_area
                 * self.reference_length
                 * roll.clf_delta.get(stream_mach)
                 * roll.cant_angle_rad;
             let m3_damping = (1.0 / 2.0 * rho * stream_speed)
                 * self.reference_area
-                * (self.reference_length).pw(2.0)
+                * self.reference_length_sq
                 * roll.cld_omega.get(stream_mach)
                 * omega.z
                 / 2.0;

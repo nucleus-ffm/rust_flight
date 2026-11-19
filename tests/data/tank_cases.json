@@ -1,0 +1,231 @@
+{
+ "tanks": {
+  "ox_mfr": {
+   "type": "mass_flow_rate",
+   "name": "ox",
+   "geometry": {
+    "type": "cylindrical",
+    "radius": 0.07,
+    "height": 1.0
+   },
+   "flux_time": 6.0,
+   "liquid_density": 750.0,
+   "gas_density": 1200.0,
+   "initial_liquid_mass": 8.0,
+   "initial_gas_mass": 0.0,
+   "liquid_mass_flow_rate_in": 0,
+   "liquid_mass_flow_rate_out": [
+    [
+     0,
+     0.0
+    ],
+    [
+     0.37,
+     0.41111111111111115
+    ],
+    [
+     0.9,
+     1.0
+    ],
+    [
+     1.5,
+     1.4054567378526128
+    ],
+    [
+     2.2,
+     1.4054567378526128
+    ],
+    [
+     3.0,
+     1.4054567378526128
+    ],
+    [
+     3.7,
+     1.4054567378526128
+    ],
+    [
+     4.4,
+     1.4054567378526128
+    ],
+    [
+     5.1,
+     1.4054567378526128
+    ],
+    [
+     5.6,
+     1.4054567378526128
+    ],
+    [
+     6.0,
+     1.4054567378526128
+    ]
+   ],
+   "gas_mass_flow_rate_in": 0.049999999999999996,
+   "gas_mass_flow_rate_out": 0,
+   "discretize": 100
+  },
+  "press_mfr": {
+   "type": "mass_flow_rate",
+   "name": "press",
+   "geometry": {
+    "type": "cylindrical",
+    "radius": 0.05,
+    "height": 0.4,
+    "spherical_caps": true
+   },
+   "flux_time": 6.0,
+   "liquid_density": 750.0,
+   "gas_density": 1200.0,
+   "initial_liquid_mass": 0.0,
+   "initial_gas_mass": 0.3000000001,
+   "liquid_mass_flow_rate_in": 0,
+   "liquid_mass_flow_rate_out": 0,
+   "gas_mass_flow_rate_in": 0,
+   "gas_mass_flow_rate_out": 0.049999999999999996,
+   "discretize": 100
+  },
+  "fuel_mass": {
+   "type": "mass",
+   "name": "fuel",
+   "geometry": {
+    "type": "spherical",
+    "radius": 0.12
+   },
+   "flux_time": [
+    0.5,
+    5.5
+   ],
+   "liquid_density": 810.0,
+   "gas_density": 2.5,
+   "liquid_mass": [
+    [
+     0.5,
+     5.5
+    ],
+    [
+     2.0,
+     3.2
+    ],
+    [
+     4.0,
+     1.0
+    ],
+    [
+     5.5,
+     0.05
+    ]
+   ],
+   "gas_mass": 0.0005,
+   "discretize": 80
+  },
+  "lox_level": {
+   "type": "level",
+   "name": "lox",
+   "geometry": {
+    "type": "cylindrical",
+    "radius": 0.08,
+    "height": 0.8,
+    "spherical_caps": true
+   },
+   "flux_time": 5.0,
+   "liquid_density": 1141.0,
+   "gas_density": 5.0,
+   "liquid_height": [
+    [
+     0,
+     0.3
+    ],
+    [
+     2.5,
+     0.0
+    ],
+    [
+     5.0,
+     -0.35
+    ]
+   ],
+   "discretize": 100
+  },
+  "ox_ullage": {
+   "type": "ullage",
+   "name": "ull",
+   "geometry": {
+    "type": "cylindrical",
+    "radius": 0.07,
+    "height": 1.0
+   },
+   "flux_time": 5.0,
+   "liquid_density": 750.0,
+   "gas_density": 30.0,
+   "ullage": [
+    [
+     0,
+     0.0015
+    ],
+    [
+     5.0,
+     0.015
+    ]
+   ],
+   "discretize": 100
+  }
+ },
+ "motors": {
+  "liquid2": {
+   "type": "liquid",
+   "thrust_source": "tests/data/hybrid_thrust.csv",
+   "dry_mass": 12.0,
+   "dry_inertia": [
+    1.2,
+    1.2,
+    0.05
+   ],
+   "nozzle_radius": 0.04,
+   "center_of_dry_mass_position": 0.8,
+   "burn_time": 6.0,
+   "interpolation_method": "linear",
+   "tanks": [
+    {
+     "tank": "ox_mfr",
+     "position": 1.5
+    },
+    {
+     "tank": "press_mfr",
+     "position": 2.2
+    }
+   ]
+  },
+  "hybrid2": {
+   "type": "hybrid",
+   "thrust_source": "tests/data/hybrid_thrust.csv",
+   "dry_mass": 0.0,
+   "dry_inertia": [
+    0,
+    0,
+    0
+   ],
+   "nozzle_radius": 0.04,
+   "center_of_dry_mass_position": 0.0,
+   "burn_time": 6.0,
+   "interpolation_method": "spline",
+   "grain_number": 1,
+   "grain_density": 1100.0,
+   "grain_outer_radius": 0.05,
+   "grain_initial_inner_radius": 0.025,
+   "grain_initial_height": 0.3,
+   "grain_separation": 0.0,
+   "grains_center_of_mass_position": 0.5,
+   "throat_radius": 0.02,
+   "tanks": [
+    {
+     "tank": "ox_mfr",
+     "position": 1.5
+    },
+    {
+     "tank": "press_mfr",
+     "position": 2.2
+    }
+   ]
+  }
+ }
+}

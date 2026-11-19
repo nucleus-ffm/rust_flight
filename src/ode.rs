@@ -110,56 +110,56 @@ fn l2(x: &[f64]) -> f64 {
 /// lanes) and 4x1 (SSE, 4 lanes) kernels, the `m % 4` tail is added after.
 /// For n == 1 NumPy uses `ddot` instead, see `blas_ddot`.
 pub fn gemv_t(a: &[Vec<f64>], x: &[f64]) -> Vec<f64> {
+    (0..a.len()).map(|i| gemv_t_row(a, x, i)).collect()
+}
+
+/// Row `i` of [`gemv_t`]. In OpenBLAS's `dgemv_t_4.c` every output row is
+/// accumulated independently (which kernel handles it depends only on the
+/// row index), so a single row can be computed alone, bit for bit.
+pub fn gemv_t_row(a: &[Vec<f64>], x: &[f64], i: usize) -> f64 {
     let n = a.len();
     if n == 1 {
-        return vec![blas_ddot(&a[0], x)];
+        return blas_ddot(&a[0], x);
     }
     let m = x.len();
     let m3 = m & 3;
     let nb = m - m3;
-    let mut y = vec![0.0f64; n];
+    let r = &a[i];
+    let mut y = 0.0f64;
     if nb > 0 {
         let n4 = n & !3;
-        for j in 0..n4 {
-            let r = &a[j];
+        if i < n4 {
+            // 4x4 kernel (C)
             let mut t = 0.0;
-            for i in (0..nb).step_by(4) {
-                t += ((r[i] * x[i] + r[i + 1] * x[i + 1]) + r[i + 2] * x[i + 2])
-                    + r[i + 3] * x[i + 3];
+            for k in (0..nb).step_by(4) {
+                t += ((r[k] * x[k] + r[k + 1] * x[k + 1]) + r[k + 2] * x[k + 2]) + r[k + 3] * x[k + 3];
             }
-            y[j] = 0.0 + t;
-        }
-        let mut j = n4;
-        if n & 2 != 0 {
-            for r in [&a[j], &a[j + 1]] {
-                let (mut e, mut o) = (0.0, 0.0);
-                for i in (0..nb).step_by(2) {
-                    e += r[i] * x[i];
-                    o += r[i + 1] * x[i + 1];
-                }
-                y[j] += e + o;
-                j += 1;
+            y = 0.0 + t;
+        } else if n & 2 != 0 && i < n4 + 2 {
+            // 4x2 kernel (SSE, even/odd lanes)
+            let (mut e, mut o) = (0.0, 0.0);
+            for k in (0..nb).step_by(2) {
+                e += r[k] * x[k];
+                o += r[k + 1] * x[k + 1];
             }
-        }
-        if n & 1 != 0 {
-            let r = &a[j];
+            y += e + o;
+        } else {
+            // 4x1 kernel (SSE, four lanes)
             let mut l = [0.0f64; 4];
-            for i in (0..nb).step_by(4) {
+            for k in (0..nb).step_by(4) {
                 for q in 0..4 {
-                    l[q] += r[i + q] * x[i + q];
+                    l[q] += r[k + q] * x[k + q];
                 }
             }
-            y[j] += (l[0] + l[2]) + (l[1] + l[3]);
+            y += (l[0] + l[2]) + (l[1] + l[3]);
         }
     }
     if m3 > 0 {
-        for (yj, r) in y.iter_mut().zip(a) {
-            let mut s = r[nb] * x[nb];
-            for q in 1..m3 {
-                s += r[nb + q] * x[nb + q];
-            }
-            *yj += s;
+        let mut s = r[nb] * x[nb];
+        for q in 1..m3 {
+            s += r[nb + q] * x[nb + q];
         }
+        y += s;
     }
     y
 }
@@ -528,6 +528,45 @@ pub enum DenseOutput {
 }
 
 impl DenseOutput {
+    /// Selected components of `eval(t)` (bit-identical to the full
+    /// evaluation; every component is computed independently).
+    pub fn eval_rows(&self, t: f64, rows: &[usize], out: &mut [f64]) {
+        match self {
+            DenseOutput::Constant { value } => {
+                for (o, &i) in out.iter_mut().zip(rows) {
+                    *o = value[i];
+                }
+            }
+            DenseOutput::Rk { t_old, h, y_old, q } => {
+                let x = (t - t_old) / h;
+                let mut p = vec![0.0; q[0].len()];
+                let mut acc = 1.0;
+                for (k, pk) in p.iter_mut().enumerate() {
+                    acc = if k == 0 { x } else { acc * x };
+                    *pk = acc;
+                }
+                for (o, &i) in out.iter_mut().zip(rows) {
+                    *o = h * gemv_t_row(q, &p, i) + y_old[i];
+                }
+            }
+            DenseOutput::Dop853 { t_old, h, y_old, f } => {
+                let x = (t - t_old) / h;
+                for (o, &i) in out.iter_mut().zip(rows) {
+                    let mut y = 0.0;
+                    for (idx, row) in f.iter().rev().enumerate() {
+                        y += row[i];
+                        if idx % 2 == 0 {
+                            y *= x;
+                        } else {
+                            y *= 1.0 - x;
+                        }
+                    }
+                    *o = y + y_old[i];
+                }
+            }
+        }
+    }
+
     pub fn eval(&self, t: f64) -> Vec<f64> {
         match self {
             DenseOutput::Constant { value } => value.clone(),
@@ -540,15 +579,10 @@ impl DenseOutput {
                     acc = if k == 0 { x } else { acc * x };
                     *pk = acc;
                 }
-                (0..y_old.len())
-                    .map(|i| {
-                        let mut s = 0.0;
-                        for k in 0..order1 {
-                            s += q[i][k] * p[k];
-                        }
-                        h * s + y_old[i]
-                    })
-                    .collect()
+                // y = h * np.dot(Q, p) + y_old; Q is C-ordered (n x order),
+                // so np.dot is OpenBLAS dgemv_t (pairwise sums in its last
+                // rows, see gemv_t)
+                gemv_t(q, &p).iter().zip(y_old).map(|(s, y0)| h * s + y0).collect()
             }
             DenseOutput::Dop853 { t_old, h, y_old, f } => {
                 let x = (t - t_old) / h;

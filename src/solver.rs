@@ -18,6 +18,14 @@ pub enum Dense {
 }
 
 impl Dense {
+    /// Selected state components at `t` (same bits as `eval(t)[i]`).
+    pub fn eval_rows(&self, t: f64, rows: &[usize], out: &mut [f64]) {
+        match self {
+            Dense::Rk(d) => d.eval_rows(t, rows, out),
+            Dense::Lsoda(d) => d.eval_rows(t, rows, out),
+        }
+    }
+
     pub fn eval(&self, t: f64) -> Vec<f64> {
         match self {
             Dense::Rk(d) => d.eval(t),

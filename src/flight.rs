@@ -3,17 +3,18 @@
 //! post-processed outputs.
 
 use crate::pymath::PyPow;
+use crate::corrections::Corrections;
 use crate::environment::Environment;
 use crate::function::{Extrap, Function, Interp};
 use crate::ode::{Method, Status};
 use crate::solver::{Dense, Solver};
-use crate::rocket::{Rocket, TriggerInput};
+use crate::rocket::{Rocket, Trigger, TriggerInput};
 use crate::tools::{
     calculate_cubic_hermite_coefficients, euler313_to_quaternions, find_root_linear_interpolation,
     find_roots_cubic_function,
 };
 use crate::vector_matrix::{Matrix, Vector};
-use std::collections::HashMap;
+use smallvec::{smallvec, SmallVec};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +39,9 @@ pub struct FlightConfig {
     pub time_overshoot: bool,
     pub equations_of_motion: EquationsOfMotion,
     pub ode_solver: Method,
+    /// Opt-in fixes for RocketPy quirks (#1, #2, #3, #8, #10, #14); the
+    /// default reproduces RocketPy exactly.
+    pub corrections: Corrections,
 }
 
 impl Default for FlightConfig {
@@ -56,6 +60,7 @@ impl Default for FlightConfig {
             time_overshoot: true,
             equations_of_motion: EquationsOfMotion::Standard,
             ode_solver: Method::RK45,
+            corrections: Corrections::rocketpy(),
         }
     }
 }
@@ -89,8 +94,8 @@ struct Phase {
 #[derive(Clone, Debug)]
 struct TimeNode {
     t: f64,
-    parachutes: Vec<usize>,
-    y_sol: Vec<f64>,
+    /// Parachute indices in RocketPy's (merge) order; inline for <= 4.
+    parachutes: SmallVec<[usize; 4]>,
 }
 
 /// The physics: equations of motion with access to rocket and environment.
@@ -98,6 +103,7 @@ pub struct Dynamics<'a> {
     pub rocket: &'a Rocket,
     pub env: &'a Environment,
     pub chute: ParachuteState,
+    pub corrections: Corrections,
 }
 
 /// Post-processed quantities `[t, ax, ay, az, alpha1, alpha2, alpha3, R1, R2, R3, M1, M2, M3, net_thrust]`.
@@ -132,7 +138,12 @@ impl<'a> Dynamics<'a> {
         let free_stream_speed = fsv.norm();
         let free_stream_mach = free_stream_speed / env.speed_of_sound.get(z);
         let rho = env.density.get(z);
-        let drag_coeff = self.rocket.power_on_drag.get(free_stream_mach);
+        let motor_burning = self.rocket.motor.burn_start_time < t && t < self.rocket.motor.burn_out_time;
+        let drag_coeff = if self.corrections.rail_power_off_drag && !motor_burning {
+            self.rocket.power_off_drag.get(free_stream_mach) // KNOWN_ROCKETPY_BUGS.md #10
+        } else {
+            self.rocket.power_on_drag.get(free_stream_mach)
+        };
         let pressure = env.pressure.get(z);
         let motor = &self.rocket.motor;
         let net_thrust = (motor.thrust.get(t) + motor.pressure_thrust(pressure)).max(0.0);
@@ -178,7 +189,9 @@ impl<'a> Dynamics<'a> {
         let r_cm_z = &rocket.com_to_cdm_function;
         let r_cm = Vector::new(0.0, 0.0, r_cm_z.get(t));
         let r_cm_dot = Vector::new(0.0, 0.0, r_cm_z.differentiate_complex_step(t));
-        let r_cm_ddot = Vector::new(0.0, 0.0, r_cm_z.differentiate(t, 1e-6, 2));
+        // KNOWN_ROCKETPY_BUGS.md #2: dx = 1e-6 amplifies round-off by ~1e12
+        let dx = if self.corrections.smooth_r_cm_ddot { 1e-3 } else { 1e-6 };
+        let r_cm_ddot = Vector::new(0.0, 0.0, r_cm_z.differentiate(t, dx, 2));
         let r_noz = Vector::new(0.0, 0.0, rocket.nozzle_to_cdm);
         let s_nozzle = rocket.nozzle_gyration_tensor;
         let inertia_tensor = rocket.inertia_tensor_at(t);
@@ -281,7 +294,9 @@ impl<'a> Dynamics<'a> {
         let (vx, vy, vz) = (u[3], u[4], u[5]);
         let (e0, e1, e2, e3) = (u[6], u[7], u[8], u[9]);
         // RocketPy resets the angular velocities to zero here.
-        let (omega1, omega2, omega3) = (0.0, 0.0, 0.0);
+        // RocketPy zeroes the angular velocity here (KNOWN_ROCKETPY_BUGS.md #1)
+        let (omega1, omega2, omega3) =
+            if self.corrections.solid_propulsion_omega { (u[10], u[11], u[12]) } else { (0.0, 0.0, 0.0) };
         let (mut r1, mut r2, mut m1, mut m2, mut m3) = (0.0, 0.0, 0.0, 0.0, 0.0);
         let pressure = env.pressure.get(z);
         let (motor_i33, motor_i11, motor_i33_dot, motor_i11_dot, mass_flow_rate, propellant_mass, net_thrust);
@@ -473,17 +488,24 @@ fn round7_key(x: f64) -> String {
     format!("{:.7}", x)
 }
 
+/// `TimeNodes.merge` on a list sorted by time (as in RocketPy, which sorts
+/// before merging): nodes whose times agree after `round(t, 7)` are merged
+/// into the first one. Rounding is monotonic, so equal keys are adjacent;
+/// identical times need no rounding, and the exact decimal comparison is
+/// only needed for times less than ~1e-7 apart.
 fn merge_nodes(nodes: Vec<TimeNode>) -> Vec<TimeNode> {
-    let mut out: Vec<TimeNode> = vec![];
-    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut out: Vec<TimeNode> = Vec::with_capacity(nodes.len());
     for node in nodes {
-        let key = round7_key(node.t);
-        if let Some(&i) = index.get(&key) {
-            out[i].parachutes.extend(node.parachutes);
-        } else {
-            index.insert(key, out.len());
-            out.push(node);
+        if let Some(last) = out.last_mut() {
+            debug_assert!(last.t <= node.t, "merge_nodes expects sorted nodes");
+            let same = last.t == node.t
+                || ((node.t - last.t) <= 2e-7 * last.t.abs().max(1.0) && round7_key(last.t) == round7_key(node.t));
+            if same {
+                last.parachutes.extend(node.parachutes);
+                continue;
+            }
         }
+        out.push(node);
     }
     out
 }
@@ -495,7 +517,7 @@ fn parachute_nodes(rocket: &Rocket, parachutes: &[usize], t_init: f64, t_end: f6
         let i0 = (t_init / interval).ceil() as i64;
         let i1 = (t_end / interval).floor() as i64;
         for i in i0..=i1 {
-            nodes.push(TimeNode { t: i as f64 * interval, parachutes: vec![p], y_sol: vec![] });
+            nodes.push(TimeNode { t: i as f64 * interval, parachutes: smallvec![p] });
         }
     }
     nodes
@@ -592,7 +614,7 @@ impl<'a> Flight<'a> {
     }
 
     fn dynamics(&self) -> Dynamics<'a> {
-        Dynamics { rocket: self.rocket, env: self.env, chute: self.chute }
+        Dynamics { rocket: self.rocket, env: self.env, chute: self.chute, corrections: self.cfg.corrections }
     }
 
     // ------------------------------------------------------------ phases
@@ -668,11 +690,11 @@ impl<'a> Flight<'a> {
             let mut solver = self.make_solver(derivative, phase_t, time_bound);
 
             // time nodes
-            let mut nodes = vec![TimeNode { t: phase_t, parachutes: vec![], y_sol: vec![] }];
+            let mut nodes = vec![TimeNode { t: phase_t, parachutes: SmallVec::new() }];
             if !self.cfg.time_overshoot {
                 nodes.extend(parachute_nodes(self.rocket, &self.remaining_parachutes, phase_t, time_bound));
             }
-            nodes.push(TimeNode { t: time_bound, parachutes: vec![], y_sol: vec![] });
+            nodes.push(TimeNode { t: time_bound, parachutes: SmallVec::new() });
             nodes.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap());
             let mut nodes = merge_nodes(nodes);
             if phase_clear {
@@ -695,10 +717,12 @@ impl<'a> Flight<'a> {
                 let mut triggered_here = false;
                 for p in node_paras {
                     let y = self.y_sol.clone();
-                    if self.remaining_parachutes.contains(&p) && self.evaluate_trigger(p, &y, self.t, derivative) {
+                    let on_rail = self.cfg.corrections.no_parachutes_on_rail && derivative == Derivative::Rail1;
+                    if !on_rail && self.remaining_parachutes.contains(&p) && self.evaluate_trigger(p, &y, self.t, derivative)
+                    {
                         self.deploy_parachute(p, node_t, pi, derivative);
                         nodes.truncate(ni + 1);
-                        nodes.push(TimeNode { t: self.t, parachutes: vec![], y_sol: vec![] });
+                        nodes.push(TimeNode { t: self.t, parachutes: SmallVec::new() });
                         solver.set_status(Status::Finished);
                         self.parachute_events.push((self.t, p));
                         triggered_here = true;
@@ -750,7 +774,7 @@ impl<'a> Flight<'a> {
 
     fn finish_phase(solver: &mut Solver, nodes: &mut Vec<TimeNode>, ni: usize, t: f64) {
         nodes.truncate(ni + 1);
-        nodes.push(TimeNode { t, parachutes: vec![], y_sol: vec![] });
+        nodes.push(TimeNode { t, parachutes: SmallVec::new() });
         solver.set_status(Status::Finished);
     }
 
@@ -805,7 +829,9 @@ impl<'a> Flight<'a> {
         self.solution[n - 1][3] += elev;
         let (mut a, b, c, d) =
             calculate_cubic_hermite_coefficients(0.0, solver.step_size().unwrap(), y0, yp0, y1, yp1);
-        a += 1e-5;
+        if !self.cfg.corrections.rail_exit_offset {
+            a += 1e-5; // RocketPy: "TODO: why??" (KNOWN_ROCKETPY_BUGS.md #3)
+        }
         let roots = find_roots_cubic_function(a, b, c, d);
         let valid: Vec<f64> =
             roots.iter().filter(|r| 0.0 < r.re && r.re < t1 && r.im.abs() < 0.001).map(|r| r.re).collect();
@@ -838,8 +864,13 @@ impl<'a> Flight<'a> {
         let n = self.solution.len();
         let (t0, vz0) = (self.solution[n - 2][0], self.solution[n - 2][6]);
         let (t1, vz1) = (self.solution[n - 1][0], self.solution[n - 1][6]);
-        let t_root = find_root_linear_interpolation(t0, t1, vz0, vz1, 0.0);
         let dense = self.dense(solver, derivative);
+        let t_root = if self.cfg.corrections.apogee_root && vz0 > 0.0 && vz1 <= 0.0 {
+            // KNOWN_ROCKETPY_BUGS.md #8: root of vz on the dense output
+            crate::ode::brentq(&|t| dense.eval(t)[5], t0, t1, 4.0 * f64::EPSILON)
+        } else {
+            find_root_linear_interpolation(t0, t1, vz0, vz1, 0.0)
+        };
         let state = dense.eval(t_root);
         self.apogee_time = t_root;
         self.apogee_x = state[0];
@@ -963,7 +994,7 @@ impl<'a> Flight<'a> {
     ) -> bool {
         let n = self.solution.len();
         let mut over = parachute_nodes(self.rocket, &self.remaining_parachutes, self.solution[n - 2][0], self.t);
-        over.push(TimeNode { t: self.t, parachutes: vec![], y_sol: vec![] });
+        over.push(TimeNode { t: self.t, parachutes: SmallVec::new() });
         over.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap());
         let mut over = merge_nodes(over);
         if over[0].t == phase_t && phase_clear {
@@ -976,17 +1007,34 @@ impl<'a> Flight<'a> {
         let mut k = 0usize;
         while k + 1 < over.len() {
             let node_t = over[k].t;
-            let y = dense.eval(node_t);
-            over[k].y_sol = y.clone();
             let paras = over[k].parachutes.clone();
+            // RocketPy evaluates the full dense output at every node; the
+            // built-in triggers only read z and vz, so only those two rows are
+            // computed (identical bits); the full state is computed for
+            // custom triggers and when a parachute deploys.
+            let mut zv = [0.0; 2];
+            dense.eval_rows(node_t, &[2, 5], &mut zv);
+            let mut partial = [0.0; 13];
+            (partial[2], partial[5]) = (zv[0], zv[1]);
+            let mut full: Option<Vec<f64>> = None;
             for p in paras {
-                let is_ascending = y[5] >= 0.0;
+                if self.cfg.corrections.no_parachutes_on_rail && derivative == Derivative::Rail1 {
+                    continue; // KNOWN_ROCKETPY_BUGS.md #14
+                }
+                let is_ascending = partial[5] >= 0.0;
                 if self.rocket.parachutes[p].trigger_falling_only() && is_ascending {
                     continue;
                 }
-                if !self.evaluate_trigger(p, &y, node_t, derivative) {
+                let triggered = if matches!(self.rocket.parachutes[p].trigger, Trigger::Custom { .. }) {
+                    let y = full.get_or_insert_with(|| dense.eval(node_t));
+                    self.evaluate_trigger(p, y, node_t, derivative)
+                } else {
+                    self.evaluate_trigger(p, &partial, node_t, derivative)
+                };
+                if !triggered {
                     continue;
                 }
+                let y = full.take().unwrap_or_else(|| dense.eval(node_t));
                 self.deploy_parachute(p, node_t, pi, derivative);
                 self.t = node_t;
                 self.y_sol = y.clone();
@@ -1029,7 +1077,7 @@ impl<'a> Flight<'a> {
                 chute = cb;
             }
             let Some(derivative) = phase.derivative else { continue };
-            let dynamics = Dynamics { rocket: self.rocket, env: self.env, chute };
+            let dynamics = Dynamics { rocket: self.rocket, env: self.env, chute, corrections: self.cfg.corrections };
             for step in &self.solution {
                 if (init_time < step[0] && step[0] <= final_time)
                     || (init_time == self.t_initial && step[0] == self.t_initial)

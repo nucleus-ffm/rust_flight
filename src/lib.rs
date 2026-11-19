@@ -13,18 +13,21 @@
 
 pub mod aero;
 pub mod complex;
+pub mod corrections;
 pub mod environment;
 pub mod flight;
 pub mod function;
 pub mod lapack;
 pub mod lsoda;
 pub mod minpack;
+pub mod montecarlo;
 pub mod motor;
 pub mod ode;
 pub mod pymath;
 pub mod rk_coefficients;
 pub mod rocket;
 pub mod scenario;
+pub mod tank;
 pub mod solver;
 pub mod tools;
 pub mod vector_matrix;

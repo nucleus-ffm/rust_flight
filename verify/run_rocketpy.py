@@ -14,7 +14,9 @@ import numpy as np
 
 warnings.filterwarnings("ignore")
 
-from rocketpy import Environment, Flight, GenericMotor, Rocket, SolidMotor  # noqa: E402
+from rocketpy import (CylindricalTank, Environment, Flight, Fluid, GenericMotor, HybridMotor,  # noqa: E402
+                      LevelBasedTank, LiquidMotor, MassBasedTank, MassFlowRateBasedTank, Rocket,
+                      SolidMotor, SphericalTank, UllageBasedTank)
 
 
 def num_or_none(x):
@@ -44,16 +46,69 @@ def build_environment(spec):
     return env
 
 
+def table(x, default_interp="spline", default_extrap="constant"):
+    """Scenario data table {points, interpolation, extrapolation} -> Function;
+    other values are passed through."""
+    if isinstance(x, dict) and "points" in x:
+        from rocketpy.mathutils.function import Function
+        return Function([tuple(p) for p in x["points"]], interpolation=x.get("interpolation", default_interp),
+                        extrapolation=x.get("extrapolation", default_extrap))
+    return x
+
+
+def tank_input(x):
+    """Number or [[t, value], ...] points (a scenario tank input)."""
+    return x if isinstance(x, (int, float)) else [tuple(p) for p in x]
+
+
+def build_tank(c):
+    """Tank from a scenario description (format: tests/data/tank_cases.json)."""
+    g = c["geometry"]
+    if g.get("type", "cylindrical") == "cylindrical":
+        geometry = CylindricalTank(radius_function=g["radius"], height=g["height"],
+                                   spherical_caps=g.get("spherical_caps", False))
+    else:
+        geometry = SphericalTank(radius_function=g["radius"])
+    flux = c["flux_time"]
+    common = dict(name=c.get("name", "Tank"), geometry=geometry,
+                  flux_time=tuple(flux) if isinstance(flux, list) else flux,
+                  liquid=Fluid("liquid", density=c["liquid_density"]), gas=Fluid("gas", density=c["gas_density"]),
+                  discretize=c.get("discretize", 100))
+    kind = c.get("type", "mass_flow_rate")
+    if kind == "mass_flow_rate":
+        return MassFlowRateBasedTank(
+            **common, initial_liquid_mass=c["initial_liquid_mass"], initial_gas_mass=c["initial_gas_mass"],
+            **{k: tank_input(c[k]) for k in ("liquid_mass_flow_rate_in", "gas_mass_flow_rate_in",
+                                             "liquid_mass_flow_rate_out", "gas_mass_flow_rate_out")})
+    if kind == "mass":
+        return MassBasedTank(**common, liquid_mass=tank_input(c["liquid_mass"]), gas_mass=tank_input(c["gas_mass"]))
+    if kind == "level":
+        return LevelBasedTank(**common, liquid_height=tank_input(c["liquid_height"]))
+    if kind == "ullage":
+        return UllageBasedTank(**common, ullage=tank_input(c["ullage"]))
+    raise ValueError(kind)
+
+
 def build_motor(spec):
     spec = dict(spec)
     kind = spec.pop("type")
+    tanks = spec.pop("tanks", [])
+    spec.pop("initial_mass_tank_count", None)  # follows from the add_tank order here
+    ts = spec.get("thrust_source")
+    if isinstance(ts, dict):
+        if ts.get("final"):
+            raise ValueError("final thrust tables (converter output) cannot be rebuilt in RocketPy")
+        spec["thrust_source"] = [tuple(p) for p in ts["points"]]
     if isinstance(spec.get("dry_inertia"), list):
         spec["dry_inertia"] = tuple(spec["dry_inertia"])
     if kind == "solid":
         return SolidMotor(**spec)
     if kind == "generic":
         return GenericMotor(**spec)
-    raise ValueError(kind)
+    motor = LiquidMotor(**spec) if kind == "liquid" else HybridMotor(**spec)
+    for t in tanks:
+        motor.add_tank(build_tank(t["tank"]), t["position"])
+    return motor
 
 
 def custom_trigger(spec):
@@ -87,8 +142,8 @@ def build_rocket(spec, motor):
         radius=spec["radius"],
         mass=spec["mass"],
         inertia=tuple(spec["inertia"]),
-        power_off_drag=spec["power_off_drag"],
-        power_on_drag=spec["power_on_drag"],
+        power_off_drag=table(spec["power_off_drag"]),
+        power_on_drag=table(spec["power_on_drag"]),
         center_of_mass_without_motor=spec["center_of_mass_without_motor"],
         coordinate_system_orientation=spec.get(
             "coordinate_system_orientation", "tail_to_nose"
@@ -141,6 +196,7 @@ def build_rocket(spec, motor):
 
 def build_flight(spec, rocket, env, solver):
     kw = dict(spec)
+    kw.pop("ode_solver", None)  # the solver argument wins
     if kw.get("max_time_step") is None:
         kw.pop("max_time_step", None)
     return Flight(rocket=rocket, environment=env, ode_solver=solver, **kw)
@@ -150,20 +206,9 @@ def sample(f, xs):
     return [float(f.get_value_opt(x)) for x in xs]
 
 
-def main():
-    scen_path, solver = sys.argv[1], sys.argv[2]
-    out_path = sys.argv[3] if len(sys.argv) > 3 else None
-    with open(scen_path) as fh:
-        scen = json.load(fh)
-
-    env = build_environment(scen["environment"])
-    motor = build_motor(scen["motor"])
-    rocket = build_rocket(scen["rocket"], motor)
-
-    t0 = time.time()
-    flight = build_flight(scen["flight"], rocket, env, solver)
-    wall = time.time() - t0
-
+def dump_results(name, solver, env, motor, rocket, flight, wall):
+    """All compared quantities of a RocketPy simulation (format read by
+    verify/compare.py; the Rust twin is src/bin/verify_rs.rs)."""
     hs = list(np.linspace(-500, 82000, 331)) + [env.elevation + k for k in (0.5, 7.3, 123.4)]
     ps = list(np.linspace(500, 110000, 220))
     bt = motor.burn_out_time
@@ -184,8 +229,8 @@ def main():
             d["cld_omega"] = sample(surf.roll_parameters[1], machs)
         surfaces.append(d)
 
-    ref = {
-        "scenario": scen["name"],
+    return {
+        "scenario": name,
         "solver": solver,
         "wall_time_s": wall,
         "env": {
@@ -260,6 +305,23 @@ def main():
             "angle_of_attack_max": float(np.max(flight.angle_of_attack[:, 1])),
         },
     }
+
+
+
+def main():
+    scen_path, solver = sys.argv[1], sys.argv[2]
+    out_path = sys.argv[3] if len(sys.argv) > 3 else None
+    with open(scen_path) as fh:
+        scen = json.load(fh)
+
+    env = build_environment(scen["environment"])
+    motor = build_motor(scen["motor"])
+    rocket = build_rocket(scen["rocket"], motor)
+
+    t0 = time.time()
+    flight = build_flight(scen["flight"], rocket, env, solver)
+    wall = time.time() - t0
+    ref = dump_results(scen["name"], solver, env, motor, rocket, flight, wall)
 
     text = json.dumps(ref, allow_nan=True)
     if out_path:

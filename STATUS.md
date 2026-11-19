@@ -1,4 +1,4 @@
-# Status / handover (2026-11-18)
+# Status / handover (2026-11-19)
 
 ## Done
 - Phases 0–8 of PLAN.md: the Rust crate `rocketpy_rs` (src/) ports the RocketPy 1.13.0 physics
@@ -12,6 +12,17 @@
   fsolve = MINPACK hybrd port in `src/minpack.rs`, complex-step slopes through glibc
   cacos/csin/csqrt/cpow like NumPy), custom parachute triggers (`Trigger::custom`, incl. u_dot);
   scenarios `freeform_bluff_triggers`, `conical_bluff_pressure_nodes` (time_overshoot=False).
+- Group 3 (2026-11-19): LiquidMotor/HybridMotor + all four tank types (`src/tank.rs`, motor
+  kinds `Liquid`/`Hybrid`, incl. RocketPy's stale `propellant_initial_mass` cache =
+  `initial_mass_tank_count`), fin airfoils, CSV thrust; converter `tools/rocketpy_to_toml.py`
+  (TOML scenarios, `scenario::parse` reads .toml); real-world tudsat-rocket scripts
+  (`verify/run_real_world.py`, all 5 bit-identical); Monte Carlo (`src/montecarlo.rs`,
+  `src/bin/montecarlo.rs`, `examples/montecarlo_calisto.toml`); opt-in corrections
+  (`src/corrections.rs`, 12 flags, KNOWN_ROCKETPY_BUGS.md #1-#14); profiling
+  (`examples/profile_flight.rs`, pprof) and bit-exact speed-ups (33.4 -> 10.7 ms per Calisto
+  LSODA flight: node merge, certified fast pow, dense-output rows, interval hint,
+  SmallVec). Bugs fixed on the way: RK dense output used a sequential dot product
+  (now dgemv_t), `np_sum` summation order.
 
 ## Verification (run: `.venv/bin/python verify/summary.py`)
 - `reference/nofma/` = RocketPy run with `OPENBLAS_CORETYPE=Prescott` (OpenBLAS without FMA).
@@ -22,7 +33,7 @@
   (calisto_generic_isa DOP853). This is exactly RocketPy's own
   Haswell-vs-Prescott difference (r_CM_ddot is a finite difference with dx=1e-6 that amplifies
   ulp differences ~1e12), so it is the reproducibility limit of RocketPy itself.
-- Speed: 59x over all 32 flights (40–93x per flight, median 64x), see VERIFICATION.md#performance.
+- Speed: see VERIFICATION.md#performance (flights and Monte Carlo).
 
 ## Key findings needed to keep bit-exactness (see code comments)
 - Python/NumPy scalar `x**p` = libm `pow` → use `.pw()` (src/pymath.rs), never `powf` literal folding.
@@ -37,13 +48,15 @@
 - Python models of these kernels, checked against the real library with
   `OPENBLAS_CORETYPE=Prescott`: `verify/blas_models/`.
 
-## Next steps (group 2/3 of the plan overview; nothing in progress)
-- Not supported (scenario loader panics): fin `airfoil` lift curves; parachute noise.
-- Extensions: air brakes/controllers/sensors, liquid/hybrid motors, 3-DOF, weather data files,
-  Monte Carlo (where the speed-up pays off most).
-- Optional: performance profiling of `Flight` (~60 µs/step now), clippy style lints (left
-  alone on purpose: index loops/long literals mirror the SciPy/OpenBLAS sources), opt-in
-  fixes for KNOWN_ROCKETPY_BUGS.md.
+## Next steps (nothing in progress)
+- Not supported (loader/converter reject them): parachute noise, fluid densities depending on
+  temperature/pressure, tank temperature/pressure inputs, custom tank geometries, drag as
+  7-D tables or Python functions, weather data files.
+- Extensions: air brakes/controllers/sensors, 3-DOF, weather data files.
+- Monte Carlo: more output columns (max acceleration/dynamic pressure), RocketPy-style
+  Stochastic inputs (e.g. position/angle tuples), convergence stopping.
+- Performance: remaining hot spots are libm `pow` with non-integer exponents (ISA
+  atmosphere, LSODA), per-step dense-output allocation and the spline evaluation itself.
 
 ## How to reproduce
 ```

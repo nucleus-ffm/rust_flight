@@ -3,6 +3,7 @@
 use crate::pymath::PyPow;
 use crate::aero::{AeroSurface, SurfaceConfig};
 use crate::complex::C;
+use crate::corrections::Corrections;
 use crate::function::{Extrap, Function, Interp};
 use crate::motor::Motor;
 use crate::tools::parallel_axis_theorem_from_com;
@@ -15,8 +16,10 @@ pub enum DragSource {
     Constant(f64),
     /// (mach, cd) pairs; RocketPy wraps `Function(list)` (spline interpolation).
     Points(Vec<(f64, f64)>),
-    /// Headerless two-column CSV (mach, cd), linear interpolation.
+    /// Two-column CSV (mach, cd), optional header line, linear interpolation.
     CsvFile(String),
+    /// (mach, cd) table with explicit interpolation / extrapolation.
+    Table { points: Vec<(f64, f64)>, interp: Interp, extrap: Extrap },
 }
 
 impl DragSource {
@@ -26,21 +29,12 @@ impl DragSource {
         match self {
             DragSource::Constant(v) => Function::constant(*v),
             DragSource::Points(p) => Function::from_points(p, None, None),
-            DragSource::CsvFile(path) => {
-                let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
-                let mut pts = vec![];
-                for line in text.lines() {
-                    let line = line.trim();
-                    if line.is_empty() {
-                        continue;
-                    }
-                    let cols: Vec<f64> = line.split(',').map(|c| c.trim().parse::<f64>()).collect::<Result<_, _>>()
-                        .unwrap_or_else(|_| panic!("unsupported drag CSV line in {path}: {line}"));
-                    assert!(cols.len() == 2, "drag CSV must have two columns");
-                    pts.push((cols[0], cols[1]));
-                }
-                Function::from_points(&pts, Some(Interp::Linear), Some(Extrap::Constant))
-            }
+            DragSource::Table { points, interp, extrap } => Function::from_points(points, Some(*interp), Some(*extrap)),
+            DragSource::CsvFile(path) => Function::from_points(
+                &crate::function::load_csv_points(path),
+                Some(Interp::Linear),
+                Some(Extrap::Constant),
+            ),
         }
     }
 }
@@ -217,6 +211,9 @@ pub struct Rocket {
     pub cp_eccentricity_y: f64,
     pub thrust_eccentricity_x: f64,
     pub thrust_eccentricity_y: f64,
+    /// Opt-in fixes used by `add_surface` (#11) and `add_cm_eccentricity`
+    /// (#5); default: exact RocketPy behaviour.
+    pub corrections: Corrections,
 }
 
 pub struct RocketConfig {
@@ -266,6 +263,7 @@ impl Rocket {
             nozzle_gyration_tensor: Matrix::identity(),
             aerodynamic_surfaces: vec![],
             surfaces_cp_to_cdm: vec![],
+            corrections: Corrections::rocketpy(),
             rail_buttons: None,
             parachutes: vec![],
             cp_position: zero.clone(),
@@ -401,7 +399,7 @@ impl Rocket {
 
     /// `add_surfaces(surface, position)` for nose cones, fin sets and tails.
     pub fn add_surface(&mut self, cfg: &SurfaceConfig) -> usize {
-        let surf = AeroSurface::from_config(cfg, self.radius);
+        let surf = AeroSurface::from_config_with(cfg, self.radius, self.corrections);
         let position = Vector::new(0.0, 0.0, cfg.position());
         let cp = self.surface_cp_to_cdm(&surf, &position);
         self.aerodynamic_surfaces.push((surf, position));
@@ -430,6 +428,11 @@ impl Rocket {
         self.cm_eccentricity_y = y;
         self.add_cp_eccentricity(-x, -y);
         self.add_thrust_eccentricity(-x, -y);
+        if self.corrections.cm_eccentricity_cp {
+            // KNOWN_ROCKETPY_BUGS.md #5: RocketPy only refreshes these when
+            // surfaces or the motor are added
+            self.evaluate_surfaces_cp_to_cdm();
+        }
     }
 
     pub fn add_cp_eccentricity(&mut self, x: f64, y: f64) {

@@ -78,6 +78,7 @@ fn main() {
         sweep_length: None,
         sweep_angle: None,
         radius: None,
+        airfoil: None,
         name: "Fins".into(),
     });
     rocket.add_surface(&SurfaceConfig::Tail {

@@ -1310,7 +1310,31 @@ impl LsodaDense {
     pub fn eval(&self, t: f64) -> Vec<f64> {
         let x0 = (t - self.t) / self.h;
         let k = self.yh[0].len();
-        let x: Vec<f64> = (0..k).map(|p| x0.pw(p as f64)).collect();
+        // x0 ** arange(k) (libm pow per element; pow(x, 0) == 1 and
+        // pow(x, 1) == x exactly, so those two calls are skipped)
+        let x: Vec<f64> = (0..k)
+            .map(|p| match p {
+                0 => 1.0,
+                1 => x0,
+                _ => x0.pw(p as f64),
+            })
+            .collect();
         crate::ode::gemv_t(&self.yh, &x)
+    }
+
+    /// Selected components of `eval(t)` (bit-identical, see `gemv_t_row`).
+    pub fn eval_rows(&self, t: f64, rows: &[usize], out: &mut [f64]) {
+        let x0 = (t - self.t) / self.h;
+        let k = self.yh[0].len();
+        let x: Vec<f64> = (0..k)
+            .map(|p| match p {
+                0 => 1.0,
+                1 => x0,
+                _ => x0.pw(p as f64),
+            })
+            .collect();
+        for (o, &i) in out.iter_mut().zip(rows) {
+            *o = crate::ode::gemv_t_row(&self.yh, &x, i);
+        }
     }
 }

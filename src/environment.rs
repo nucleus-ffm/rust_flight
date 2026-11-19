@@ -1,6 +1,7 @@
 //! Port of `rocketpy.Environment` (standard and custom atmospheres).
 
 use crate::pymath::PyPow;
+use crate::corrections::Corrections;
 use crate::function::{linspace, Extrap, Function, Interp};
 use std::f64::consts::PI;
 
@@ -153,9 +154,20 @@ fn isa_pressure_function(h: f64, earth_radius: f64, g: f64, r: f64) -> f64 {
 
 impl Environment {
     pub fn new(cfg: &EnvironmentConfig) -> Environment {
+        Environment::with_corrections(cfg, Corrections::rocketpy())
+    }
+
+    /// `Environment(...)` with optional corrections (#4: ISA functions use
+    /// the site's Earth radius instead of RocketPy's placeholder).
+    pub fn with_corrections(cfg: &EnvironmentConfig, corr: Corrections) -> Environment {
         // __initialize_constants (earth radius is a placeholder until the
         // datum is applied, and the ISA functions are cached with it)
-        let placeholder_radius = 6.3781 * 10f64.powi(6);
+        let placeholder_radius = if corr.isa_site_radius {
+            let (a, f) = cfg.datum.ellipsoid();
+            calculate_earth_radius(cfg.latitude, a, f)
+        } else {
+            6.3781 * 10f64.powi(6)
+        };
         let air_gas_constant = 287.05287;
         let standard_g = 9.80665;
 
