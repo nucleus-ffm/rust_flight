@@ -1,7 +1,10 @@
 //! Builds environment, motor, rocket and flight from the shared scenario
 //! JSON format (the same files are consumed by `verify/run_rocketpy.py`).
 
-use crate::aero::{Airfoil, SurfaceConfig};
+use crate::aero::{
+    Airfoil, GenericCoefficients, LinearGenericCoefficients, SurfaceConfig,
+};
+use crate::control::{AirBrakes, Coeff2, Coeff7, Controller};
 use crate::corrections::Corrections;
 use crate::environment::{Atmosphere, Datum, Environment, EnvironmentConfig, Gravity, ProfileSource};
 use crate::flight::{EquationsOfMotion, FlightConfig};
@@ -242,6 +245,104 @@ fn drag(v: &Value) -> DragSource {
     }
 }
 
+/// `f(deployment_level, mach)`: a number, or `{"linear": [a0, a1, a2]}`.
+fn coeff2(v: &Value) -> Coeff2 {
+    match v {
+        Value::Number(n) => Coeff2::Constant(n.as_f64().unwrap()),
+        t @ Value::Object(_) => {
+            let a = t["linear"].as_array().unwrap_or_else(|| panic!("air-brake curve: expected {{linear: [a0, a1, a2]}}"));
+            assert_eq!(a.len(), 3, "air-brake linear curve needs 3 coefficients");
+            Coeff2::Linear([a[0].as_f64().unwrap(), a[1].as_f64().unwrap(), a[2].as_f64().unwrap()])
+        }
+        other => panic!("unsupported air-brake drag coefficient curve {other}"),
+    }
+}
+
+/// `f(alpha, beta, mach, reynolds, pitch_rate, yaw_rate, roll_rate)`: a number,
+/// or `{"linear": [a0, ..., a7]}`.
+fn coeff7(v: &Value) -> Coeff7 {
+    match v {
+        Value::Number(n) => Coeff7::Constant(n.as_f64().unwrap()),
+        t @ Value::Object(_) => {
+            let a = t["linear"].as_array().unwrap_or_else(|| panic!("coefficient: expected {{linear: [a0, ..., a7]}}"));
+            assert_eq!(a.len(), 8, "linear coefficient needs 8 values");
+            let mut c = [0.0; 8];
+            for (i, x) in a.iter().enumerate() {
+                c[i] = x.as_f64().unwrap();
+            }
+            Coeff7::Linear(c)
+        }
+        other => panic!("unsupported coefficient {other}"),
+    }
+}
+
+fn generic_coefficients(v: &Value) -> GenericCoefficients {
+    let get = |k: &str| v.get(k).map(coeff7).unwrap_or(Coeff7::Constant(0.0));
+    GenericCoefficients {
+        c_l: get("cL"),
+        c_q: get("cQ"),
+        c_d: get("cD"),
+        c_m: get("cm"),
+        c_n: get("cn"),
+        c_l_roll: get("cl"),
+    }
+}
+
+fn linear_generic_coefficients(v: &Value) -> LinearGenericCoefficients {
+    let default = || std::array::from_fn(|_| Coeff7::Constant(0.0));
+    let set = |name: &str| {
+        let mut c = default();
+        for (i, suffix) in ["0", "alpha", "beta", "p", "q", "r"].iter().enumerate() {
+            let key = format!("{name}_{suffix}");
+            if let Some(x) = v.get(&key) {
+                c[i] = coeff7(x);
+            }
+        }
+        c
+    };
+    LinearGenericCoefficients {
+        c_l: set("cL"),
+        c_q: set("cQ"),
+        c_d: set("cD"),
+        c_m: set("cm"),
+        c_n: set("cn"),
+        c_l_roll: set("cl"),
+    }
+}
+
+/// Controller functions of the verification harness; each type has a twin in
+/// `verify/run_rocketpy.py` with the same Python signature and arithmetic.
+fn controller(v: &Value) -> Controller {
+    let name = s_or(v, "name", "Controller").to_string();
+    let sampling_rate = opt_f(v, "sampling_rate");
+    let initial = v
+        .get("initial_observed_variables")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().map(|x| x.as_f64().unwrap()).collect());
+    let index = f_or(v, "index", 0.0) as usize;
+    match s_or(v, "type", "none") {
+        // level = clamp((z - start) / (end - start), 0, 1)
+        "altitude" => {
+            let (start, end) = (f(v, "start"), f(v, "end"));
+            Controller::new(name, sampling_rate, initial, move |ctx| {
+                let level = ((ctx.state[2] - start) / (end - start)).clamp(0.0, 1.0);
+                ctx.air_brakes[index].set_deployment_level(level);
+                Some(vec![ctx.time, level])
+            })
+        }
+        // level = clamp((vz - vmin) / (vmax - vmin), 0, 1)
+        "velocity" => {
+            let (vmin, vmax) = (f(v, "vmin"), f(v, "vmax"));
+            Controller::new(name, sampling_rate, initial, move |ctx| {
+                let level = ((ctx.state[5] - vmin) / (vmax - vmin)).clamp(0.0, 1.0);
+                ctx.air_brakes[index].set_deployment_level(level);
+                Some(vec![ctx.time, level])
+            })
+        }
+        other => panic!("unsupported controller type {other}"),
+    }
+}
+
 fn surface(v: &Value) -> SurfaceConfig {
     let name = |d: &str| s_or(v, "name", d).to_string();
     // airfoil = [source, "degrees" | "radians"]; source: CSV path or points
@@ -307,6 +408,22 @@ fn surface(v: &Value) -> SurfaceConfig {
             radius: opt_f(v, "radius"),
             name: name("Tail"),
         },
+        "generic_surface" => SurfaceConfig::GenericSurface {
+            reference_area: f(v, "reference_area"),
+            reference_length: f(v, "reference_length"),
+            coefficients: generic_coefficients(&v["coefficients"]),
+            center_of_pressure: center_of_pressure(v),
+            position: f(v, "position"),
+            name: name("Generic Surface"),
+        },
+        "linear_generic_surface" => SurfaceConfig::LinearGenericSurface {
+            reference_area: f(v, "reference_area"),
+            reference_length: f(v, "reference_length"),
+            coefficients: linear_generic_coefficients(&v["coefficients"]),
+            center_of_pressure: center_of_pressure(v),
+            position: f(v, "position"),
+            name: name("Generic Linear Surface"),
+        },
         other => panic!("unsupported surface type {other}"),
     }
 }
@@ -366,6 +483,19 @@ pub fn build_rocket_with(spec: &Value, motor: Motor, corr: Corrections) -> Rocke
             ));
         }
     }
+    if let Some(brakes) = spec.get("air_brakes").and_then(Value::as_array) {
+        for b in brakes {
+            let air_brakes = AirBrakes::new(
+                s_or(b, "name", "AirBrakes"),
+                coeff2(&b["drag_coefficient_curve"]),
+                opt_f(b, "reference_area"),
+                b.get("clamp").and_then(Value::as_bool).unwrap_or(true),
+                b.get("override_rocket_drag").and_then(Value::as_bool).unwrap_or(false),
+                f_or(b, "deployment_level", 0.0),
+            );
+            rocket.add_air_brakes(air_brakes, controller(&b["controller"]));
+        }
+    }
     let pair = |key: &str| spec.get(key).and_then(Value::as_array).map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap()));
     if let Some((x, y)) = pair("cm_eccentricity") {
         rocket.add_cm_eccentricity(x, y);
@@ -377,6 +507,16 @@ pub fn build_rocket_with(spec: &Value, motor: Motor, corr: Corrections) -> Rocke
         rocket.add_thrust_eccentricity(x, y);
     }
     rocket
+}
+
+fn center_of_pressure(v: &Value) -> [f64; 3] {
+    match v.get("center_of_pressure") {
+        None | Some(Value::Null) => [0.0, 0.0, 0.0],
+        Some(a) => {
+            let a = a.as_array().expect("center_of_pressure must be [x, y, z]");
+            [a[0].as_f64().unwrap(), a[1].as_f64().unwrap(), a[2].as_f64().unwrap()]
+        }
+    }
 }
 
 /// Custom (callable) parachute triggers of the verification harness. Each

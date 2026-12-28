@@ -3,7 +3,7 @@
 A Rust port of the physics core of [RocketPy](https://github.com/RocketPy-Team/RocketPy)
 1.13.0, the 6-DOF rocket trajectory simulator.
 
-- **Bit-identical to RocketPy.** All 10 test scenarios × 4 ODE solvers reproduce RocketPy
+- **Bit-identical to RocketPy.** All 16 test scenarios × 4 ODE solvers reproduce RocketPy
   exactly: every integration step, every state component and every derived output, when
   RocketPy runs with OpenBLAS's no-FMA kernel (`OPENBLAS_CORETYPE=Prescott`). So do five
   real-world competition scripts (solid and hybrid motors) converted from RocketPy, and
@@ -28,13 +28,14 @@ A Rust port of the physics core of [RocketPy](https://github.com/RocketPy-Team/R
 | `GenericMotor`, `SolidMotor` (grain-burn ODE), `LiquidMotor`, `HybridMotor`, `.eng`/`.csv` thrust curves | `motor` |
 | `MassFlowRateBasedTank`, `MassBasedTank`, `LevelBasedTank`, `UllageBasedTank`, `CylindricalTank` (with/without spherical caps), `SphericalTank`, `Fluid` (constant density) | `tank` |
 | `Rocket`, `NoseCone` (all kinds, incl. bluffness), `TrapezoidalFins`, `EllipticalFins`, `FreeFormFins` (with airfoil lift curves), `Tail`, rail buttons, eccentricities, `Parachute` (apogee, height and custom trigger functions) | `rocket`, `aero` |
+| `AirBrakes`, `Controller` (discrete or continuous), `GenericSurface`, `LinearGenericSurface` | `control`, `aero`, `rocket` |
 | SciPy `RK23`, `RK45`, `DOP853`, `LSODA` incl. step control and dense output; `fsolve` (MINPACK `hybrd`) | `ode`, `lsoda`, `solver`, `minpack` |
 | `Flight` (rail, powered and coasting 6-DOF, parachute phases, apogee/impact events, derived outputs) | `flight` |
 | `MonteCarlo` (dispersion analysis, parallel) | `montecarlo` |
 
-Not ported (yet): air brakes/controllers/sensors, temperature/pressure-dependent fluid
-densities and custom tank geometries, parachute noise, 3-DOF mode, weather data
-downloads/files, plots. See [STATUS.md](STATUS.md).
+Not ported (yet): sensors, temperature/pressure-dependent fluid densities and custom tank
+geometries, parachute noise, 3-DOF mode, weather data downloads/files, plots. See
+[FEATURES.md](FEATURES.md) for the full comparison and [STATUS.md](STATUS.md).
 
 ## Usage
 
@@ -89,6 +90,52 @@ let drogue = Trigger::custom(true, |i| i.state[5] < 0.0 && i.u_dot.unwrap()[5] >
 ```
 
 The configuration structs use RocketPy's parameter names and units.
+
+### Air brakes and controllers
+
+An air-brake system is a drag curve `f(deployment_level, mach)` plus a controller that
+changes the deployment level during the flight. Controllers with `Some(rate)` run at
+fixed time nodes; `None` runs them after every solver step. They can return values that
+are kept in `observed_variables`:
+
+```rust
+use rocketpy_rs::control::{AirBrakes, Coeff2, Controller};
+
+let brakes = AirBrakes::new(
+    "Air brakes",
+    Coeff2::Callable(std::rc::Rc::new(|level: f64, mach: f64| 0.6 * level + 0.05 * mach)),
+    Some(0.02),   // reference area; None = the rocket cross-section
+    true,         // clamp the deployment level to [0, 1]
+    false,        // don't override the rocket drag
+    0.0,          // initial deployment level
+);
+let controller = Controller::new("Altitude controller", Some(50.0), None, |ctx| {
+    let level = ((ctx.state[2] - 800.0) / 800.0).clamp(0.0, 1.0);
+    ctx.air_brakes[0].set_deployment_level(level);
+    Some(vec![ctx.time, level])
+});
+rocket.add_air_brakes(brakes, controller);
+```
+
+`Controller::new(name, sampling_rate, initial_observed_variables, closure)`; the closure
+gets `ControllerContext { time, sampling_rate, state, state_history,
+observed_variables, air_brakes, environment }`. A `Rocket` may also be given a controller
+without air brakes via `rocket.add_controller(...)`.
+
+Scenario files describe the same thing as data (the drag curve as a number or a linear
+form, the controller by a named type; see `scenarios/calisto_airbrakes_sampled.json`):
+
+```json
+"air_brakes": [{
+  "drag_coefficient_curve": {"linear": [0.0, 0.6, 0.05]},
+  "reference_area": 0.02,
+  "controller": {"type": "altitude", "sampling_rate": 50, "start": 800, "end": 1600}
+}]
+```
+
+`GenericSurface` / `LinearGenericSurface` use the same surface mechanism: build them in
+Rust with `SurfaceConfig::GenericSurface { ... }` / `SurfaceConfig::LinearGenericSurface
+{ ... }`, or describe them in a scenario (`scenarios/generic_surfaces.json`).
 
 ### Scenario files (TOML or JSON)
 

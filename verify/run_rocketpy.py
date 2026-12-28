@@ -14,9 +14,10 @@ import numpy as np
 
 warnings.filterwarnings("ignore")
 
-from rocketpy import (CylindricalTank, Environment, Flight, Fluid, GenericMotor, HybridMotor,  # noqa: E402
-                      LevelBasedTank, LiquidMotor, MassBasedTank, MassFlowRateBasedTank, Rocket,
-                      SolidMotor, SphericalTank, UllageBasedTank)
+from rocketpy import (CylindricalTank, Environment, Flight, Fluid, GenericMotor,  # noqa: E402
+                      GenericSurface, HybridMotor, LevelBasedTank, LinearGenericSurface,
+                      LiquidMotor, MassBasedTank, MassFlowRateBasedTank, Rocket, SolidMotor,
+                      SphericalTank, UllageBasedTank)
 
 
 def num_or_none(x):
@@ -137,6 +138,106 @@ def custom_trigger(spec):
     return trigger
 
 
+def air_brake_curve(spec):
+    """Twin of `coeff2` in src/scenario.rs: a number or {linear: [a0, a1, a2]}."""
+    if isinstance(spec, (int, float)):
+        return spec
+    a = spec["linear"]
+
+    def curve(deployment_level, mach):
+        return a[0] + a[1] * deployment_level + a[2] * mach
+
+    return curve
+
+
+def build_controller(spec, rocket):
+    """Controller twins of `controller` in src/scenario.rs (same signature and
+    arithmetic, including the order of the additions/comparisons). Like the
+    Rust `ControllerContext.air_brakes[index]`, the closure addresses the
+    configured air-brake system by index (RocketPy passes only the object of
+    the controller it belongs to)."""
+    kind = spec.get("type", "none")
+    index = int(spec.get("index", 0))
+    if kind == "altitude":
+        start, end = spec["start"], spec["end"]
+
+        def controller(time, sampling_rate, state, state_history,
+                       observed_variables, air_brakes):
+            level = (state[2] - start) / (end - start)
+            if level < 0:
+                level = 0
+            if level > 1:
+                level = 1
+            rocket.air_brakes[index].deployment_level = level
+            return [time, level]
+    elif kind == "velocity":
+        vmin, vmax = spec["vmin"], spec["vmax"]
+
+        def controller(time, sampling_rate, state, state_history,
+                       observed_variables, air_brakes):
+            level = (state[5] - vmin) / (vmax - vmin)
+            if level < 0:
+                level = 0
+            if level > 1:
+                level = 1
+            rocket.air_brakes[index].deployment_level = level
+            return [time, level]
+    else:
+        raise ValueError(kind)
+    return controller
+
+
+def build_air_brakes(rocket, spec):
+    controller = spec["controller"]
+    brakes = rocket.add_air_brakes(
+        drag_coefficient_curve=air_brake_curve(spec["drag_coefficient_curve"]),
+        controller_function=build_controller(controller, rocket),
+        sampling_rate=controller.get("sampling_rate"),
+        clamp=spec.get("clamp", True),
+        reference_area=spec.get("reference_area"),
+        initial_observed_variables=controller.get("initial_observed_variables"),
+        override_rocket_drag=spec.get("override_rocket_drag", False),
+        name=spec.get("name", "AirBrakes"),
+        controller_name=controller.get("name", "AirBrakes Controller"),
+    )
+    # add_air_brakes always starts at 0; a scenario may set another initial
+    # deployment (rocketpy_rs AirBrakes::new).
+    if spec.get("deployment_level") is not None:
+        brakes.initial_deployment_level = float(spec["deployment_level"])
+        brakes._reset()
+
+
+def _constant_callable(value):
+    def coefficient(alpha, beta, mach, reynolds, pitch_rate, yaw_rate, roll_rate):
+        return value
+    return coefficient
+
+
+def coeff7(spec):
+    """Twin of `coeff7` in src/scenario.rs: a number or {linear: [a0, ..., a7]}."""
+    if isinstance(spec, (int, float)):
+        return _constant_callable(spec)
+    a = spec["linear"]
+
+    def coefficient(alpha, beta, mach, reynolds, pitch_rate, yaw_rate, roll_rate):
+        return (a[0] + a[1] * alpha + a[2] * beta + a[3] * mach + a[4] * reynolds
+                + a[5] * pitch_rate + a[6] * yaw_rate + a[7] * roll_rate)
+
+    return coefficient
+
+
+def build_surface(spec):
+    s = dict(spec)
+    kind = s.pop("type")
+    if kind in ("generic_surface", "linear_generic_surface"):
+        s["coefficients"] = {k: coeff7(v) for k, v in s["coefficients"].items()}
+        s["center_of_pressure"] = tuple(s.get("center_of_pressure", (0, 0, 0)))
+        if kind == "generic_surface":
+            return GenericSurface(**s)
+        return LinearGenericSurface(**s)
+    raise ValueError(kind)
+
+
 def build_rocket(spec, motor):
     rocket = Rocket(
         radius=spec["radius"],
@@ -160,7 +261,10 @@ def build_rocket(spec, motor):
     for s in spec.get("surfaces", []):
         s = dict(s)
         t = s.pop("type")
-        if t == "nose":
+        if t in ("generic_surface", "linear_generic_surface"):
+            position = s.pop("position")
+            rocket.add_surfaces(build_surface({**s, "type": t}), position)
+        elif t == "nose":
             rocket.add_nose(**s)
         elif t == "trapezoidal_fins":
             rocket.add_trapezoidal_fins(**s)
@@ -185,6 +289,8 @@ def build_rocket(spec, motor):
             porosity=p.get("porosity", 0.0432),
             drag_coefficient=p.get("drag_coefficient", 1.4),
         )
+    for brakes in spec.get("air_brakes", []):
+        build_air_brakes(rocket, brakes)
     if "cm_eccentricity" in spec:
         rocket.add_cm_eccentricity(*spec["cm_eccentricity"])
     if "cp_eccentricity" in spec:
@@ -215,6 +321,20 @@ def dump_results(name, solver, env, motor, rocket, flight, wall):
     ts = sorted(set(list(np.linspace(-0.5, bt + 1.0, 241)) + [0.0, bt, bt / 3, bt / 7]))
     machs = list(np.linspace(0, 3, 61))
 
+    levels = [0.0, 0.25, 0.5, 0.75, 1.0]
+    air_brakes = [{
+        "name": ab.name,
+        "reference_area": float(ab.reference_area),
+        "deployment_levels": levels,
+        "drag_coefficient": [[float(ab.drag_coefficient.get_value_opt(level, m)) for m in machs]
+                             for level in levels],
+    } for ab in rocket.air_brakes]
+    controllers = [{
+        "name": c.name,
+        "sampling_rate": c.sampling_rate,
+        "observed_variables": [[float(x) for x in row] for row in c.observed_variables],
+    } for c in flight._controllers]
+
     surfaces = []
     for surf, pos in rocket.aerodynamic_surfaces:
         d = {
@@ -222,8 +342,22 @@ def dump_results(name, solver, env, motor, rocket, flight, wall):
             "cpz": float(surf.cpz),
             "position": [float(pos.x), float(pos.y), float(pos.z)],
             "cp_to_cdm": [float(c) for c in rocket.surfaces_cp_to_cdm[surf]],
-            "clalpha": sample(surf.clalpha, machs),
         }
+        if isinstance(surf, GenericSurface):
+            d["generic"] = True
+            # Combined 7-input coefficients used by the force model.
+            names = ("cL", "cQ", "cD", "cm", "cn", "cl")
+            probes = [(-0.1, 0.03, 0.7, 1e6, 0.1, -0.2, 0.3),
+                      (0.15, -0.05, 1.4, 2e6, -0.3, 0.4, -0.2)]
+            if isinstance(surf, LinearGenericSurface):
+                d["coefficients"] = [[float(getattr(surf, n + "f").get_value_opt(*p))
+                                      + float(getattr(surf, n + "d").get_value_opt(*p))
+                                      for p in probes] for n in names]
+            else:
+                d["coefficients"] = [[float(getattr(surf, n).get_value_opt(*p))
+                                      for p in probes] for n in names]
+        else:
+            d["clalpha"] = sample(surf.clalpha, machs)
         if hasattr(surf, "roll_parameters"):
             d["clf_delta"] = sample(surf.roll_parameters[0], machs)
             d["cld_omega"] = sample(surf.roll_parameters[1], machs)
@@ -281,6 +415,7 @@ def dump_results(name, solver, env, motor, rocket, flight, wall):
             "power_off_drag": [float(rocket.power_off_drag_7d(0, 0, m, 0, 0, 0, 0)) for m in machs],
             "power_on_drag": [float(rocket.power_on_drag_7d(0, 0, m, 0, 0, 0, 0)) for m in machs],
             "surfaces": surfaces,
+            "air_brakes": air_brakes,
         },
         "flight": {
             "solution": [[float(v) for v in row] for row in flight.solution],
@@ -303,6 +438,7 @@ def dump_results(name, solver, env, motor, rocket, flight, wall):
             "out_of_rail_stability_margin": float(flight.out_of_rail_stability_margin),
             "max_dynamic_pressure": float(flight.max_dynamic_pressure),
             "angle_of_attack_max": float(np.max(flight.angle_of_attack[:, 1])),
+            "controllers": controllers,
         },
     }
 

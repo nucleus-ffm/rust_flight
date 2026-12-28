@@ -6,6 +6,7 @@
 //! * [`environment`] (`rocketpy.Environment`)
 //! * [`motor`] (`rocketpy.GenericMotor`, `rocketpy.SolidMotor`)
 //! * [`aero`] (`rocketpy.rocket.aero_surface`)
+//! * [`control`] (`rocketpy.AirBrakes`, `rocketpy._Controller`)
 //! * [`rocket`] (`rocketpy.Rocket`, `rocketpy.Parachute`)
 //! * [`ode`] (`scipy.integrate` RK23 / RK45 / DOP853)
 //! * [`flight`] (`rocketpy.Flight`)
@@ -13,6 +14,7 @@
 
 pub mod aero;
 pub mod complex;
+pub mod control;
 pub mod corrections;
 pub mod environment;
 pub mod flight;

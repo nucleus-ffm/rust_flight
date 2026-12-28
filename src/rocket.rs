@@ -3,11 +3,13 @@
 use crate::pymath::PyPow;
 use crate::aero::{AeroSurface, SurfaceConfig};
 use crate::complex::C;
+use crate::control::{AirBrakes, Controller};
 use crate::corrections::Corrections;
 use crate::function::{Extrap, Function, Interp};
 use crate::motor::Motor;
 use crate::tools::parallel_axis_theorem_from_com;
 use crate::vector_matrix::{Matrix, Vector};
+use std::cell::RefCell;
 use std::f64::consts::PI;
 use std::rc::Rc;
 
@@ -202,6 +204,11 @@ pub struct Rocket {
     pub surfaces_cp_to_cdm: Vec<Vector>,
     pub rail_buttons: Option<RailButtons>,
     pub parachutes: Vec<Parachute>,
+    /// `Rocket.air_brakes` (added by [`Rocket::add_air_brakes`]).
+    pub air_brakes: Vec<AirBrakes>,
+    /// `Rocket._controllers`; interior mutability because a controller changes
+    /// its observed variables and the air brakes during the flight.
+    pub controllers: RefCell<Vec<Controller>>,
     pub cp_position: Function,
     pub total_lift_coeff_der: Function,
     pub static_margin: Function,
@@ -266,6 +273,8 @@ impl Rocket {
             corrections: Corrections::rocketpy(),
             rail_buttons: None,
             parachutes: vec![],
+            air_brakes: vec![],
+            controllers: RefCell::new(vec![]),
             cp_position: zero.clone(),
             total_lift_coeff_der: zero.clone(),
             static_margin: zero,
@@ -358,6 +367,11 @@ impl Rocket {
         let mut tlcd = Function::from_fn(|_m: C| C::real(0.0));
         let mut cp = Function::from_fn(|_m: C| C::real(0.0));
         for (surf, position) in &self.aerodynamic_surfaces {
+            // GenericSurface contributes no Barrowman lift term (RocketPy
+            // skips it here; its forces act through compute_forces_and_moments)
+            if surf.generic.is_some() {
+                continue;
+            }
             let ref_factor = (surf.rocket_radius / self.radius).pw(2.0);
             let term = surf.clalpha.rmuls(ref_factor);
             tlcd = tlcd.add(&term);
@@ -421,6 +435,26 @@ impl Rocket {
 
     pub fn add_parachute(&mut self, p: Parachute) {
         self.parachutes.push(p);
+    }
+
+    /// `Rocket.add_air_brakes(...)`: adds the air brakes and their controller.
+    /// `None` reference area becomes the rocket's cross-section, as in
+    /// RocketPy.
+    pub fn add_air_brakes(&mut self, mut brakes: AirBrakes, controller: Controller) {
+        if brakes.reference_area.is_none() {
+            brakes.reference_area = Some(self.area);
+        }
+        self.air_brakes.push(brakes);
+        self.controllers.borrow_mut().push(controller);
+    }
+
+    /// Adds a controller that does not belong to an air-brake system.
+    pub fn add_controller(&mut self, controller: Controller) {
+        self.controllers.borrow_mut().push(controller);
+    }
+
+    pub fn controller_count(&self) -> usize {
+        self.controllers.borrow().len()
     }
 
     pub fn add_cm_eccentricity(&mut self, x: f64, y: f64) {

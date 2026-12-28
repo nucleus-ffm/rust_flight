@@ -47,8 +47,11 @@ def compare(ref, rs, detail=False):
         "nozzle_position", "total_mass", "center_of_mass", "I_11", "I_33", "com_to_cdm",
         "static_margin", "cp_position", "total_lift_coeff_der", "power_off_drag", "power_on_drag"], rows)
     for i, (a, b) in enumerate(zip(ref["rocket"]["surfaces"], rs["rocket"]["surfaces"])):
-        keys = [k for k in ("cpz", "position", "cp_to_cdm", "clalpha", "clf_delta", "cld_omega") if k in a]
+        keys = [k for k in ("cpz", "position", "cp_to_cdm", "clalpha", "clf_delta", "cld_omega",
+                            "coefficients") if k in a]
         section(f"surface[{i}]", a, b, keys, rows)
+    for i, (a, b) in enumerate(zip(ref["rocket"].get("air_brakes", []), rs["rocket"].get("air_brakes", []))):
+        section(f"air_brakes[{i}]", a, b, ["drag_coefficient", "reference_area"], rows)
 
     fr, fs = ref["flight"], rs["flight"]
     scalars = ["out_of_rail_time", "out_of_rail_velocity", "apogee", "apogee_time", "apogee_x",
@@ -63,6 +66,20 @@ def compare(ref, rs, detail=False):
         rows.append(("flight.parachute_event_times", r, d, ""))
     else:
         rows.append(("flight.parachute_event_times", None, None, f"count {len(ev_r)} vs {len(ev_s)}"))
+
+    cr = fr.get("controllers", [])
+    cs = fs.get("controllers", [])
+    if len(cr) != len(cs):
+        rows.append(("flight.controllers", None, None, f"count {len(cr)} vs {len(cs)}"))
+    else:
+        for i, (a, b) in enumerate(zip(cr, cs)):
+            if len(a["observed_variables"]) != len(b["observed_variables"]):
+                rows.append((f"controller[{i}].calls", None, None,
+                             f"{len(a['observed_variables'])} vs {len(b['observed_variables'])}"))
+            elif a["observed_variables"]:
+                section(f"controller[{i}]",
+                        {"obs": np.array(a["observed_variables"])},
+                        {"obs": np.array(b["observed_variables"])}, ["obs"], rows)
 
     sol_r = np.array(fr["solution"])
     sol_s = np.array(fs["solution"])

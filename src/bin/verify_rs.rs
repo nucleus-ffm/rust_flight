@@ -66,6 +66,34 @@ fn main() {
     ts.dedup();
     let machs = linspace(0.0, 3.0, 61);
 
+    let levels = [0.0, 0.25, 0.5, 0.75, 1.0];
+    let air_brakes: Vec<Value> = rocket
+        .air_brakes
+        .iter()
+        .map(|ab| {
+            json!({
+                "name": ab.name,
+                "reference_area": ab.reference_area_or(rocket.area),
+                "deployment_levels": levels,
+                "drag_coefficient": levels.iter().map(|&level| {
+                    machs.iter().map(|&m| ab.drag_coefficient.eval(level, m)).collect::<Vec<_>>()
+                }).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let controllers: Vec<Value> = rocket
+        .controllers
+        .borrow()
+        .iter()
+        .map(|c| {
+            json!({
+                "name": c.name,
+                "sampling_rate": c.sampling_rate,
+                "observed_variables": c.observed_variables(),
+            })
+        })
+        .collect();
+
     let surfaces: Vec<Value> = rocket
         .aerodynamic_surfaces
         .iter()
@@ -77,8 +105,17 @@ fn main() {
                 "cpz": s.cpz,
                 "position": [pos.x, pos.y, pos.z],
                 "cp_to_cdm": [cp.x, cp.y, cp.z],
-                "clalpha": sample(&s.clalpha, &machs),
             });
+            let probes = [
+                [-0.1, 0.03, 0.7, 1e6, 0.1, -0.2, 0.3],
+                [0.15, -0.05, 1.4, 2e6, -0.3, 0.4, -0.2],
+            ];
+            if let Some(c) = s.coefficient_probe(&probes[0]) {
+                d["generic"] = json!(true);
+                d["coefficients"] = json!((0..6).map(|k| vec![c[k], s.coefficient_probe(&probes[1]).unwrap()[k]]).collect::<Vec<_>>());
+            } else {
+                d["clalpha"] = json!(sample(&s.clalpha, &machs));
+            }
             if let Some(r) = &s.roll {
                 d["clf_delta"] = json!(sample(&r.clf_delta, &machs));
                 d["cld_omega"] = json!(sample(&r.cld_omega, &machs));
@@ -141,6 +178,7 @@ fn main() {
             "power_off_drag": sample(&rocket.power_off_drag, &machs),
             "power_on_drag": sample(&rocket.power_on_drag, &machs),
             "surfaces": surfaces,
+            "air_brakes": air_brakes,
         },
         "flight": {
             "solution": flight.solution,
@@ -163,6 +201,7 @@ fn main() {
             "out_of_rail_stability_margin": sm.get(flight.out_of_rail_time),
             "max_dynamic_pressure": flight.max_dynamic_pressure(),
             "angle_of_attack_max": flight.max_angle_of_attack(),
+            "controllers": controllers,
         },
     });
 

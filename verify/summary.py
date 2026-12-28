@@ -18,7 +18,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 from compare import compare  # noqa: E402
 
 FLIGHT_KEYS = ["out_of_rail_velocity", "apogee", "apogee_time", "x_impact", "y_impact",
-               "t_final", "max_speed", "max_mach_number", "max_dynamic_pressure"]
+               "t_final", "max_speed", "max_mach_number", "max_acceleration",
+               "max_dynamic_pressure"]
 
 
 def run_rust(scenario, solver):
@@ -30,10 +31,14 @@ def run_rust(scenario, solver):
 
 def summarize(ref, rs):
     rows = compare(ref, rs)
-    comp = [r for r in rows if r[0].split(".")[0] in ("env", "motor", "rocket") or r[0].startswith("surface")]
+    comp = [r for r in rows if r[0].split(".")[0] in ("env", "motor", "rocket")
+            or r[0].startswith(("surface", "air_brakes"))]
     comp_max = max((r[1] for r in comp if r[1] is not None), default=0.0)
     flight = {r[0].split(".", 1)[1]: r for r in rows if r[0].startswith("flight.")}
     fl_max = max(flight[k][1] for k in FLIGHT_KEYS)
+    # controller call schedules / observed variables (when the scenario has any)
+    ctrl_max = max((r[1] for r in rows if r[0].startswith("controller[") and r[1] is not None), default=0.0)
+    fl_max = max(fl_max, ctrl_max)
     steps = flight["n_steps"][3]
     prefix = flight["identical_prefix_steps(rtol 1e-9)"][3]
     ap = abs(ref["flight"]["apogee"] - rs["flight"]["apogee"])

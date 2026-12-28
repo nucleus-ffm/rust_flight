@@ -18,8 +18,9 @@ exactly:
     (Python lambdas included);
   * drag curves, airfoil lift curves: the tables RocketPy loaded.
 
-Not convertible (the script is rejected with a message): parachute triggers
-written as Python functions, parachute noise, fin airfoils other than tables,
+Not convertible (the script is rejected with a message): controllers, air
+brakes and sensors (their behaviour is Python code), parachute triggers written
+as Python functions, parachute noise, fin airfoils other than tables,
 drag/atmosphere/gravity given as Python functions, weather data files, motor
 or tank types and options that rocketpy_rs does not support.
 
@@ -113,6 +114,20 @@ def _record_method(cls, name, key, append=False, surface=False):
     setattr(cls, name, method)
 
 
+def _reject_method(cls, name):
+    """Record features the converter cannot express as data (controllers and
+    sensors are Python code); conversion then fails instead of silently
+    dropping them."""
+    orig = getattr(cls, name)
+
+    @functools.wraps(orig)
+    def method(self, *args, **kwargs):
+        _rec(self).setdefault("unsupported", []).append(name)
+        return orig(self, *args, **kwargs)
+
+    setattr(cls, name, method)
+
+
 def _record_add_surfaces():
     orig = rocketpy.Rocket.add_surfaces
 
@@ -155,6 +170,8 @@ def install_recorders():
     for name in ("add_nose", "add_trapezoidal_fins", "add_elliptical_fins", "add_free_form_fins", "add_tail"):
         _record_method(rocketpy.Rocket, name, "surfaces", append=True, surface=True)
     _record_method(rocketpy.Rocket, "add_parachute", "parachutes", append=True)
+    _reject_method(rocketpy.Rocket, "add_air_brakes")
+    _reject_method(rocketpy.Rocket, "add_sensor")
     for name in ("add_cm_eccentricity", "add_cp_eccentricity", "add_thrust_eccentricity"):
         _record_method(rocketpy.Rocket, name, name)
     _record_add_surfaces()
@@ -442,6 +459,10 @@ def rocket(r):
     rec = _rec(r)
     if rec.get("raw_surfaces"):
         raise ConversionError("Rocket.add_surfaces with custom surface objects is not supported")
+    if rec.get("unsupported"):
+        names = ", ".join(f"Rocket.{n}" for n in dict.fromkeys(rec["unsupported"]))
+        raise ConversionError(f"{names} is not supported by the converter (controllers, sensors and air "
+                              "brakes are Python code)")
     args = rec["init"]
     out = {"radius": number(args["radius"], "radius"), "mass": number(args["mass"], "mass"),
            "inertia": [number(v, "inertia") for v in args["inertia"]],

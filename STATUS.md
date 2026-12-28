@@ -1,4 +1,4 @@
-# Status / handover (2026-11-19)
+# Status / handover (2026-12-28)
 
 ## Done
 - Phases 0–8 of PLAN.md: the Rust crate `rocketpy_rs` (src/) ports the RocketPy 1.13.0 physics
@@ -23,11 +23,20 @@
   LSODA flight: node merge, certified fast pow, dense-output rows, interval hint,
   SmallVec). Bugs fixed on the way: RK dense output used a sequential dot product
   (now dgemv_t), `np_sum` summation order.
+- Group 4 (2026-12-28): air brakes and controllers (`src/control.rs`: `AirBrakes`,
+  discrete/continuous `Controller` with observed variables and air-brake access,
+  `ControllerContext`; `Flight` controller/parachute time-node merging, both
+  `time_overshoot` modes, post-process caching while controllers run, `_reset` of the
+  deployment level), `GenericSurface`/`LinearGenericSurface` (`src/aero.rs`, forcing and
+  damping derivatives, skipped in the Barrowman CP like RocketPy), scenario parsing and
+  converter rejection for controllers. Six new scenarios, all bit-identical for all four
+  solvers (trajectory, controller call times/observed values and max acceleration).
 
 ## Verification (run: `.venv/bin/python verify/summary.py`)
 - `reference/nofma/` = RocketPy run with `OPENBLAS_CORETYPE=Prescott` (OpenBLAS without FMA).
   Against these, **every scenario × solver (LSODA, RK45, DOP853, RK23) is bit-identical**:
-  all components, every integration step, every output.
+  all components, every integration step, every output (16 scenarios as of 2026-12-28,
+  including the controller call schedules).
 - `reference/native/` = RocketPy with this CPU's default OpenBLAS (FMA) kernel: up to 9.3e-4
   relative (max dynamic pressure, freeform_bluff_triggers DOP853) / 40 cm apogee
   (calisto_generic_isa DOP853). This is exactly RocketPy's own
@@ -51,8 +60,14 @@
 ## Next steps (nothing in progress)
 - Not supported (loader/converter reject them): parachute noise, fluid densities depending on
   temperature/pressure, tank temperature/pressure inputs, custom tank geometries, drag as
-  7-D tables or Python functions, weather data files.
-- Extensions: air brakes/controllers/sensors, 3-DOF, weather data files.
+  7-D tables or Python functions, weather data files. The converter also rejects scripts
+  using air brakes/controllers/sensors (Python callables cannot be represented as data).
+- Control inputs not ported: scattered 3-column/CSV air-brake drag curves and
+  generic-surface coefficient tables (RocketPy's Shepard interpolation). Constants, linear
+  forms and Rust callables are supported; `GenericSurface`/`LinearGenericSurface` work from
+  Rust and from the scenario "linear" form.
+- Extensions: sensors (accelerometer, gyro, barometer, GNSS and sensor-reading triggers),
+  3-DOF, weather data files.
 - Monte Carlo: more output columns (max acceleration/dynamic pressure), RocketPy-style
   Stochastic inputs (e.g. position/angle tuples), convergence stopping.
 - Performance: remaining hot spots are libm `pow` with non-integer exponents (ISA

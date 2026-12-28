@@ -2,12 +2,17 @@
 
 use crate::pymath::PyPow;
 use crate::complex::C;
+use crate::control::Coeff7;
 use crate::corrections::Corrections;
 use crate::function::{Function, Interp};
 use crate::vector_matrix::{Matrix, Vector};
 use std::f64::consts::PI;
 
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "configuration is built once and kept behind a reference; boxing would only add indirection"
+)]
 pub enum SurfaceConfig {
     NoseCone {
         length: f64,
@@ -60,6 +65,189 @@ pub enum SurfaceConfig {
         radius: Option<f64>,
         name: String,
     },
+    /// `rocketpy.GenericSurface`: six coefficients as functions of
+    /// `(alpha, beta, mach, reynolds, pitch_rate, yaw_rate, roll_rate)`.
+    GenericSurface {
+        reference_area: f64,
+        reference_length: f64,
+        coefficients: GenericCoefficients,
+        center_of_pressure: [f64; 3],
+        position: f64,
+        name: String,
+    },
+    /// `rocketpy.LinearGenericSurface`: aerodynamic coefficients built from
+    /// derivatives with respect to the seven inputs.
+    LinearGenericSurface {
+        reference_area: f64,
+        reference_length: f64,
+        coefficients: LinearGenericCoefficients,
+        center_of_pressure: [f64; 3],
+        position: f64,
+        name: String,
+    },
+}
+
+/// The six coefficients of a `GenericSurface` (`cL`, `cQ`, `cD`, `cm`, `cn`,
+/// `cl`), in RocketPy's order.
+#[derive(Clone, Debug, Default)]
+pub struct GenericCoefficients {
+    pub c_l: Coeff7,
+    pub c_q: Coeff7,
+    pub c_d: Coeff7,
+    pub c_m: Coeff7,
+    pub c_n: Coeff7,
+    pub c_l_roll: Coeff7,
+}
+
+impl Default for Coeff7 {
+    fn default() -> Self {
+        Coeff7::Constant(0.0)
+    }
+}
+
+/// The 36 derivative coefficients of a `LinearGenericSurface`: for each force
+/// or moment coefficient the constant term and derivatives with respect to
+/// `alpha`, `beta` (forcing) and `p`, `q`, `r` (damping).
+#[derive(Clone, Debug, Default)]
+pub struct LinearGenericCoefficients {
+    pub c_l: [Coeff7; 6],
+    pub c_q: [Coeff7; 6],
+    pub c_d: [Coeff7; 6],
+    pub c_m: [Coeff7; 6],
+    pub c_n: [Coeff7; 6],
+    pub c_l_roll: [Coeff7; 6],
+}
+
+/// RocketPy surface families that do not use the Barrowman lift model.
+#[derive(Clone, Debug)]
+pub enum GenericModel {
+    Nonlinear(Box<GenericCoefficients>),
+    Linear(Box<LinearGenericCoefficients>),
+}
+
+impl GenericModel {
+    /// Probe the six combined coefficient functions at one input point (used
+    /// by the verification harness; `x = [alpha, beta, mach, reynolds,
+    /// pitch_rate, yaw_rate, roll_rate]`).
+    pub fn coefficient_probe(&self, x: &[f64; 7]) -> [f64; 6] {
+        match self {
+            GenericModel::Nonlinear(c) => [
+                c.c_l.eval(x),
+                c.c_q.eval(x),
+                c.c_d.eval(x),
+                c.c_m.eval(x),
+                c.c_n.eval(x),
+                c.c_l_roll.eval(x),
+            ],
+            GenericModel::Linear(c) => {
+                let forcing = |c: &[Coeff7; 6]| -> f64 {
+                    c[0].eval(x) + c[1].eval(x) * x[0] + c[2].eval(x) * x[1]
+                };
+                let damping = |c: &[Coeff7; 6]| -> f64 {
+                    c[3].eval(x) * x[6] + c[4].eval(x) * x[4] + c[5].eval(x) * x[5]
+                };
+                [
+                    forcing(&c.c_l) + damping(&c.c_l),
+                    forcing(&c.c_q) + damping(&c.c_q),
+                    forcing(&c.c_d) + damping(&c.c_d),
+                    forcing(&c.c_m) + damping(&c.c_m),
+                    forcing(&c.c_n) + damping(&c.c_n),
+                    forcing(&c.c_l_roll) + damping(&c.c_l_roll),
+                ]
+            }
+        }
+    }
+
+    /// `GenericSurface.compute_forces_and_moments` /
+    /// `LinearGenericSurface.compute_forces_and_moments`
+    /// (`_compute_from_coefficients`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors GenericSurface.compute_forces_and_moments argument for argument"
+    )]
+    fn compute(
+        &self,
+        reference_area: f64,
+        reference_length: f64,
+        stream_velocity: Vector,
+        stream_speed: f64,
+        stream_mach: f64,
+        rho: f64,
+        cp: Vector,
+        omega: Vector,
+        reynolds: f64,
+    ) -> [f64; 6] {
+        // RocketPy negates the (air-relative) stream velocity before computing
+        // the aerodynamic angles.
+        let v = -stream_velocity;
+        let alpha = v.y.atan2(v.z);
+        let beta = v.x.atan2(v.z);
+        // RocketPy passes omega[0], omega[1], omega[2] as pitch, yaw and roll
+        // rate, in that order.
+        let x = [alpha, beta, stream_mach, reynolds, omega.x, omega.y, omega.z];
+
+        let (lift, side, drag, pitch, yaw, roll) = match self {
+            GenericModel::Nonlinear(c) => {
+                let dyn_area = 0.5 * rho * stream_speed.pw(2.0) * reference_area;
+                let dyn_area_length = dyn_area * reference_length;
+                (
+                    dyn_area * c.c_l.eval(&x),
+                    dyn_area * c.c_q.eval(&x),
+                    dyn_area * c.c_d.eval(&x),
+                    dyn_area_length * c.c_m.eval(&x),
+                    dyn_area_length * c.c_n.eval(&x),
+                    dyn_area_length * c.c_l_roll.eval(&x),
+                )
+            }
+            GenericModel::Linear(c) => {
+                let dyn_area = 0.5 * rho * stream_speed.pw(2.0) * reference_area;
+                let dyn_area_damping =
+                    0.5 * rho * stream_speed * reference_area * reference_length / 2.0;
+                let dyn_area_length = dyn_area * reference_length;
+                let dyn_area_length_damping = 0.5
+                    * rho
+                    * stream_speed
+                    * reference_area
+                    * reference_length.pw(2.0)
+                    / 2.0;
+                let forcing = |c: &[Coeff7; 6]| -> f64 {
+                    c[0].eval(&x) + c[1].eval(&x) * alpha + c[2].eval(&x) * beta
+                };
+                let damping = |c: &[Coeff7; 6]| -> f64 {
+                    c[3].eval(&x) * omega.z
+                        + c[4].eval(&x) * omega.x
+                        + c[5].eval(&x) * omega.y
+                };
+                (
+                    dyn_area * forcing(&c.c_l) + dyn_area_damping * damping(&c.c_l),
+                    dyn_area * forcing(&c.c_q) + dyn_area_damping * damping(&c.c_q),
+                    dyn_area * forcing(&c.c_d) + dyn_area_damping * damping(&c.c_d),
+                    dyn_area_length * forcing(&c.c_m)
+                        + dyn_area_length_damping * damping(&c.c_m),
+                    dyn_area_length * forcing(&c.c_n)
+                        + dyn_area_length_damping * damping(&c.c_n),
+                    dyn_area_length * forcing(&c.c_l_roll)
+                        + dyn_area_length_damping * damping(&c.c_l_roll),
+                )
+            }
+        };
+
+        // Conversion from the aerodynamic frame to the body frame.
+        let rotation = Matrix::new([
+            [1.0, 0.0, 0.0],
+            [0.0, alpha.cos(), -alpha.sin()],
+            [0.0, alpha.sin(), alpha.cos()],
+        ])
+        .mul_mat(&Matrix::new([
+            [beta.cos(), 0.0, -beta.sin()],
+            [0.0, 1.0, 0.0],
+            [beta.sin(), 0.0, beta.cos()],
+        ]));
+        let force = rotation.mul_vec(&Vector::new(side, -lift, -drag));
+        // Dislocation of the aerodynamic application point to the CDM.
+        let moment = Vector::new(pitch, yaw, roll) + (cp ^ force);
+        [force.x, force.y, force.z, moment.x, moment.y, moment.z]
+    }
 }
 
 /// Fin airfoil lift curve: `airfoil=(source, "degrees" | "radians")`.
@@ -91,7 +279,9 @@ impl SurfaceConfig {
             | SurfaceConfig::TrapezoidalFins { position, .. }
             | SurfaceConfig::EllipticalFins { position, .. }
             | SurfaceConfig::FreeFormFins { position, .. }
-            | SurfaceConfig::Tail { position, .. } => *position,
+            | SurfaceConfig::Tail { position, .. }
+            | SurfaceConfig::GenericSurface { position, .. }
+            | SurfaceConfig::LinearGenericSurface { position, .. } => *position,
         }
     }
 }
@@ -119,6 +309,9 @@ pub struct AeroSurface {
     pub clalpha: Function,
     pub roll: Option<RollParameters>,
     pub rotation_surface_to_body: Matrix,
+    /// `Some` for `GenericSurface` / `LinearGenericSurface`, which use their
+    /// own coefficient model instead of the Barrowman lift model.
+    pub generic: Option<GenericModel>,
 }
 
 /// `AeroSurface._beta(mach)` (Prandtl-Glauert factor).
@@ -446,6 +639,7 @@ fn fin_set(
         clalpha,
         roll: Some(RollParameters { clf_delta, cld_omega, cant_angle_rad }),
         rotation_surface_to_body: Matrix::new([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]]),
+        generic: None,
     }
 }
 
@@ -508,6 +702,7 @@ impl AeroSurface {
                     clalpha: Function::from_fn(move |_m: C| C::real(cla)),
                     roll: None,
                     rotation_surface_to_body: rot,
+                    generic: None,
                 }
             }
             SurfaceConfig::TrapezoidalFins {
@@ -554,13 +749,66 @@ impl AeroSurface {
                     clalpha: Function::from_fn(move |_m: C| C::real(cla)),
                     roll: None,
                     rotation_surface_to_body: rot,
+                    generic: None,
                 }
             }
+            SurfaceConfig::GenericSurface {
+                reference_area,
+                reference_length,
+                coefficients,
+                center_of_pressure,
+                name,
+                ..
+            } => AeroSurface {
+                name: name.clone(),
+                reference_area: *reference_area,
+                reference_length: *reference_length,
+                reference_length_sq: reference_length.pw(2.0),
+                rocket_radius: rocket_radius_default,
+                cpx: center_of_pressure[0],
+                cpy: center_of_pressure[1],
+                cpz: center_of_pressure[2],
+                clalpha: Function::constant(0.0),
+                roll: None,
+                rotation_surface_to_body: Matrix::identity(),
+                generic: Some(GenericModel::Nonlinear(Box::new(coefficients.clone()))),
+            },
+            SurfaceConfig::LinearGenericSurface {
+                reference_area,
+                reference_length,
+                coefficients,
+                center_of_pressure,
+                name,
+                ..
+            } => AeroSurface {
+                name: name.clone(),
+                reference_area: *reference_area,
+                reference_length: *reference_length,
+                reference_length_sq: reference_length.pw(2.0),
+                rocket_radius: rocket_radius_default,
+                cpx: center_of_pressure[0],
+                cpy: center_of_pressure[1],
+                cpz: center_of_pressure[2],
+                clalpha: Function::constant(0.0),
+                roll: None,
+                rotation_surface_to_body: Matrix::identity(),
+                generic: Some(GenericModel::Linear(Box::new(coefficients.clone()))),
+            },
         }
+    }
+
+    /// Combined generic-surface coefficients at one input point, if this is a
+    /// generic surface.
+    pub fn coefficient_probe(&self, x: &[f64; 7]) -> Option<[f64; 6]> {
+        self.generic.as_ref().map(|g| g.coefficient_probe(x))
     }
 
     /// `compute_forces_and_moments` -> (R1, R2, R3, M1, M2, M3) in body frame.
     #[inline]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors AeroSurface.compute_forces_and_moments argument for argument"
+    )]
     pub fn compute_forces_and_moments(
         &self,
         stream_velocity: Vector,
@@ -569,7 +817,21 @@ impl AeroSurface {
         rho: f64,
         cp: Vector,
         omega: Vector,
+        reynolds: f64,
     ) -> [f64; 6] {
+        if let Some(generic) = &self.generic {
+            return generic.compute(
+                self.reference_area,
+                self.reference_length,
+                stream_velocity,
+                stream_speed,
+                stream_mach,
+                rho,
+                cp,
+                omega,
+                reynolds,
+            );
+        }
         let (mut r1, mut r2, r3) = (0.0, 0.0, 0.0);
         let (mut m1, mut m2) = (0.0, 0.0);
         let cpz = cp.z;

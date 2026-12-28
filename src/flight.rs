@@ -96,6 +96,8 @@ struct TimeNode {
     t: f64,
     /// Parachute indices in RocketPy's (merge) order; inline for <= 4.
     parachutes: SmallVec<[usize; 4]>,
+    /// Discrete controller indices in RocketPy's (merge) order.
+    controllers: SmallVec<[usize; 4]>,
 }
 
 /// The physics: equations of motion with access to rocket and environment.
@@ -220,6 +222,18 @@ impl<'a> Dynamics<'a> {
             (0.0, rocket.power_off_drag.get(free_stream_mach))
         };
         r3 += -0.5 * rho * (free_stream_speed.pw(2.0)) * rocket.area * drag_coeff;
+        for brakes in &rocket.air_brakes {
+            if brakes.deployment_level() > 0.0 {
+                let brakes_cd = brakes.drag_cd(free_stream_mach);
+                let brakes_force =
+                    -0.5 * rho * (free_stream_speed.pw(2.0)) * brakes.reference_area_or(rocket.area) * brakes_cd;
+                if brakes.override_rocket_drag {
+                    r3 = brakes_force; // substitutes the rocket drag
+                } else {
+                    r3 += brakes_force;
+                }
+            }
+        }
 
         let velocity_in_body_frame = kt.mul_vec(&v);
         for (idx, (surface, _)) in rocket.aerodynamic_surfaces.iter().enumerate() {
@@ -232,6 +246,10 @@ impl<'a> Dynamics<'a> {
             let comp_stream_velocity = comp_wind_vb - comp_vb;
             let comp_stream_speed = comp_stream_velocity.norm();
             let comp_stream_mach = comp_stream_speed / speed_of_sound;
+            let comp_density = env.density.get(comp_z);
+            let comp_dynamic_viscosity = env.dynamic_viscosity.get(comp_z);
+            let comp_reynolds = comp_density * comp_stream_speed * surface.reference_length
+                / comp_dynamic_viscosity;
             let f = surface.compute_forces_and_moments(
                 comp_stream_velocity,
                 comp_stream_speed,
@@ -239,6 +257,7 @@ impl<'a> Dynamics<'a> {
                 rho,
                 comp_cp,
                 w,
+                comp_reynolds,
             );
             r1 += f[0];
             r2 += f[1];
@@ -351,6 +370,18 @@ impl<'a> Dynamics<'a> {
             rocket.power_off_drag.get(free_stream_mach)
         };
         let mut r3 = -0.5 * rho * (free_stream_speed.pw(2.0)) * rocket.area * drag_coeff;
+        for brakes in &rocket.air_brakes {
+            if brakes.deployment_level() > 0.0 {
+                let brakes_cd = brakes.drag_cd(free_stream_mach);
+                let brakes_force =
+                    -0.5 * rho * (free_stream_speed.pw(2.0)) * brakes.reference_area_or(rocket.area) * brakes_cd;
+                if brakes.override_rocket_drag {
+                    r3 = brakes_force;
+                } else {
+                    r3 += brakes_force;
+                }
+            }
+        }
         m1 += rocket.cp_eccentricity_y * r3;
         m2 -= rocket.cp_eccentricity_x * r3;
         let vx_b = a11 * vx + a21 * vy + a31 * vz;
@@ -367,6 +398,10 @@ impl<'a> Dynamics<'a> {
             let comp_stream_velocity = comp_wind_vb - comp_vb;
             let comp_stream_speed = comp_stream_velocity.norm();
             let comp_stream_mach = comp_stream_speed / speed_of_sound;
+            let comp_density = env.density.get(comp_z);
+            let comp_dynamic_viscosity = env.dynamic_viscosity.get(comp_z);
+            let comp_reynolds = comp_density * comp_stream_speed * surface.reference_length
+                / comp_dynamic_viscosity;
             let f = surface.compute_forces_and_moments(
                 comp_stream_velocity,
                 comp_stream_speed,
@@ -374,6 +409,7 @@ impl<'a> Dynamics<'a> {
                 rho,
                 comp_cp,
                 w,
+                comp_reynolds,
             );
             r1 += f[0];
             r2 += f[1];
@@ -478,6 +514,13 @@ pub struct Flight<'a> {
     pub function_evaluations: Vec<usize>,
     pub effective_1rl: f64,
     pub effective_2rl: f64,
+    /// Post-process rows accumulated during the simulation when controllers
+    /// exist (RocketPy caches them because the air-brake deployment changes
+    /// over time and cannot be reconstructed afterwards).
+    post_processed: Vec<PostRow>,
+    /// Snapshot of `Rocket._controllers` at construction (RocketPy copies the
+    /// list in `__init_controllers`).
+    controllers_active: bool,
     phases: Vec<Phase>,
     remaining_parachutes: Vec<usize>,
     chute: ParachuteState,
@@ -502,6 +545,7 @@ fn merge_nodes(nodes: Vec<TimeNode>) -> Vec<TimeNode> {
                 || ((node.t - last.t) <= 2e-7 * last.t.abs().max(1.0) && round7_key(last.t) == round7_key(node.t));
             if same {
                 last.parachutes.extend(node.parachutes);
+                last.controllers.extend(node.controllers);
                 continue;
             }
         }
@@ -517,7 +561,29 @@ fn parachute_nodes(rocket: &Rocket, parachutes: &[usize], t_init: f64, t_end: f6
         let i0 = (t_init / interval).ceil() as i64;
         let i1 = (t_end / interval).floor() as i64;
         for i in i0..=i1 {
-            nodes.push(TimeNode { t: i as f64 * interval, parachutes: smallvec![p] });
+            nodes.push(TimeNode { t: i as f64 * interval, parachutes: smallvec![p], controllers: smallvec![] });
+        }
+    }
+    nodes
+}
+
+/// `TimeNodes.add_controllers`: sampling nodes of the discrete controllers
+/// (continuous controllers are called after every solver step instead).
+fn controller_nodes(rocket: &Rocket, t_init: f64, t_end: f64) -> Vec<TimeNode> {
+    let mut nodes = vec![];
+    for (i, controller) in rocket.controllers.borrow().iter().enumerate() {
+        if controller.is_continuous() {
+            continue;
+        }
+        let interval = 1.0 / controller.sampling_rate.unwrap();
+        let i0 = (t_init / interval).ceil() as i64;
+        let i1 = (t_end / interval).floor() as i64;
+        for k in i0..=i1 {
+            nodes.push(TimeNode {
+                t: k as f64 * interval,
+                parachutes: smallvec![],
+                controllers: smallvec![i],
+            });
         }
     }
     nodes
@@ -566,11 +632,18 @@ impl<'a> Flight<'a> {
             function_evaluations: vec![],
             effective_1rl,
             effective_2rl,
+            post_processed: vec![],
+            controllers_active: !rocket.controllers.borrow().is_empty(),
             phases: vec![],
             remaining_parachutes: (0..rocket.parachutes.len()).collect(),
             chute: ParachuteState::default(),
             cfg,
         };
+        // __init_controllers: reset controllable objects (air brakes) to their
+        // initial state before the simulation starts.
+        for brakes in &rocket.air_brakes {
+            brakes.reset();
+        }
         let generalized = match f.cfg.equations_of_motion {
             EquationsOfMotion::Standard => Derivative::Generalized,
             EquationsOfMotion::SolidPropulsion => Derivative::SolidPropulsion,
@@ -605,6 +678,12 @@ impl<'a> Flight<'a> {
         f.solution.push(initial_solution.clone());
         f.t = f.t_initial;
         f.y_sol = initial_solution[1..].to_vec();
+        if f.controllers_active {
+            // RocketPy evaluates the initial derivative with post-processing
+            // when controllers exist (`__init_flight_state`).
+            let dynamics = Dynamics { rocket, env, chute: f.chute, corrections: f.cfg.corrections };
+            dynamics.eval(initial_derivative, f.t_initial, &f.y_sol, Some(&mut f.post_processed));
+        }
         f.phases = vec![
             Phase { t: f.t_initial, derivative: Some(initial_derivative), callback: None, clear: false },
             Phase { t: f.cfg.max_time, derivative: None, callback: None, clear: true },
@@ -690,11 +769,14 @@ impl<'a> Flight<'a> {
             let mut solver = self.make_solver(derivative, phase_t, time_bound);
 
             // time nodes
-            let mut nodes = vec![TimeNode { t: phase_t, parachutes: SmallVec::new() }];
+            let mut nodes = vec![TimeNode { t: phase_t, parachutes: SmallVec::new(), controllers: SmallVec::new() }];
             if !self.cfg.time_overshoot {
                 nodes.extend(parachute_nodes(self.rocket, &self.remaining_parachutes, phase_t, time_bound));
+                // Discrete controllers get regular nodes; continuous ones
+                // are called after every solver step.
+                nodes.extend(controller_nodes(self.rocket, phase_t, time_bound));
             }
-            nodes.push(TimeNode { t: time_bound, parachutes: SmallVec::new() });
+            nodes.push(TimeNode { t: time_bound, parachutes: SmallVec::new(), controllers: SmallVec::new() });
             nodes.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap());
             let mut nodes = merge_nodes(nodes);
             if phase_clear {
@@ -705,6 +787,18 @@ impl<'a> Flight<'a> {
             while ni + 1 < nodes.len() {
                 solver.set_t_bound(nodes[ni + 1].t);
                 solver.set_status(Status::Running);
+
+                // Discrete controllers at regular nodes (time_overshoot =
+                // False); RocketPy calls them before the parachute triggers.
+                for ci in nodes[ni].controllers.clone() {
+                    self.rocket.controllers.borrow()[ci].call(
+                        self.t,
+                        &self.y_sol,
+                        &self.solution,
+                        &self.rocket.air_brakes,
+                        self.env,
+                    );
+                }
 
                 // Parachute triggers at regular nodes (time_overshoot = False).
                 // RocketPy's inline loop in `__simulate` deploys every
@@ -722,7 +816,7 @@ impl<'a> Flight<'a> {
                     {
                         self.deploy_parachute(p, node_t, pi, derivative);
                         nodes.truncate(ni + 1);
-                        nodes.push(TimeNode { t: self.t, parachutes: SmallVec::new() });
+                        nodes.push(TimeNode { t: self.t, parachutes: SmallVec::new(), controllers: SmallVec::new() });
                         solver.set_status(Status::Finished);
                         self.parachute_events.push((self.t, p));
                         triggered_here = true;
@@ -750,6 +844,9 @@ impl<'a> Flight<'a> {
                     self.t = solver.t();
                     self.y_sol = solver.y().to_vec();
 
+                    // Continuous controllers run after every solver step.
+                    self.call_continuous_controllers();
+
                     if self.check_simulation_events(&mut solver, derivative, generalized, pi, &mut nodes, ni) {
                         break;
                     }
@@ -758,12 +855,32 @@ impl<'a> Flight<'a> {
                     {
                         break;
                     }
+
+                    // With controllers RocketPy post-processes every step at
+                    // simulation time, before the air-brake deployment can
+                    // change again.
+                    if self.controllers_active {
+                        self.push_post_process(derivative);
+                    }
                 }
                 ni += 1;
             }
             pi += 1;
         }
         self.t_final = self.t;
+    }
+
+    fn call_continuous_controllers(&self) {
+        for controller in self.rocket.controllers.borrow().iter() {
+            if controller.is_continuous() {
+                controller.call(self.t, &self.y_sol, &self.solution, &self.rocket.air_brakes, self.env);
+            }
+        }
+    }
+
+    fn push_post_process(&mut self, derivative: Derivative) {
+        let dynamics = Dynamics { rocket: self.rocket, env: self.env, chute: self.chute, corrections: self.cfg.corrections };
+        dynamics.eval(derivative, self.t, &self.y_sol, Some(&mut self.post_processed));
     }
 
     fn dense(&self, solver: &mut Solver, derivative: Derivative) -> Dense {
@@ -774,7 +891,7 @@ impl<'a> Flight<'a> {
 
     fn finish_phase(solver: &mut Solver, nodes: &mut Vec<TimeNode>, ni: usize, t: f64) {
         nodes.truncate(ni + 1);
-        nodes.push(TimeNode { t, parachutes: SmallVec::new() });
+        nodes.push(TimeNode { t, parachutes: SmallVec::new(), controllers: SmallVec::new() });
         solver.set_status(Status::Finished);
     }
 
@@ -993,8 +1110,10 @@ impl<'a> Flight<'a> {
         ni: usize,
     ) -> bool {
         let n = self.solution.len();
-        let mut over = parachute_nodes(self.rocket, &self.remaining_parachutes, self.solution[n - 2][0], self.t);
-        over.push(TimeNode { t: self.t, parachutes: SmallVec::new() });
+        let t_prev = self.solution[n - 2][0];
+        let mut over = parachute_nodes(self.rocket, &self.remaining_parachutes, t_prev, self.t);
+        over.extend(controller_nodes(self.rocket, t_prev, self.t));
+        over.push(TimeNode { t: self.t, parachutes: SmallVec::new(), controllers: SmallVec::new() });
         over.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap());
         let mut over = merge_nodes(over);
         if over[0].t == phase_t && phase_clear {
@@ -1008,15 +1127,20 @@ impl<'a> Flight<'a> {
         while k + 1 < over.len() {
             let node_t = over[k].t;
             let paras = over[k].parachutes.clone();
+            let node_controllers = over[k].controllers.clone();
             // RocketPy evaluates the full dense output at every node; the
             // built-in triggers only read z and vz, so only those two rows are
             // computed (identical bits); the full state is computed for
-            // custom triggers and when a parachute deploys.
+            // custom triggers, controllers and when a parachute deploys.
             let mut zv = [0.0; 2];
             dense.eval_rows(node_t, &[2, 5], &mut zv);
             let mut partial = [0.0; 13];
             (partial[2], partial[5]) = (zv[0], zv[1]);
-            let mut full: Option<Vec<f64>> = None;
+            let mut full: Option<Vec<f64>> = if node_controllers.is_empty() {
+                None
+            } else {
+                Some(dense.eval(node_t))
+            };
             for p in paras {
                 if self.cfg.corrections.no_parachutes_on_rail && derivative == Derivative::Rail1 {
                     continue; // KNOWN_ROCKETPY_BUGS.md #14
@@ -1046,6 +1170,20 @@ impl<'a> Flight<'a> {
                 self.parachute_events.push((self.t, p));
                 return true;
             }
+            // Discrete controllers at overshootable nodes run after the
+            // parachute triggers, with the dense-output state (RocketPy).
+            if !node_controllers.is_empty() {
+                let y = full.as_ref().expect("controller node state");
+                for ci in node_controllers {
+                    self.rocket.controllers.borrow()[ci].call(
+                        node_t,
+                        y,
+                        &self.solution,
+                        &self.rocket.air_brakes,
+                        self.env,
+                    );
+                }
+            }
             k += 1;
         }
         false
@@ -1067,6 +1205,13 @@ impl<'a> Flight<'a> {
     /// Re-evaluates the derivatives at every solution point
     /// (`Flight.__evaluate_post_process`).
     pub fn post_process(&self) -> Vec<PostRow> {
+        // With controllers the rows were recorded during the simulation with
+        // the deployment level of each moment (RocketPy caches them the same
+        // way). Without controllers the deployment is constant, so replaying
+        // the derivatives at the end is equivalent.
+        if self.controllers_active {
+            return self.post_processed.clone();
+        }
         let mut rows: Vec<PostRow> = vec![];
         let mut chute = ParachuteState::default();
         for pi in 0..self.phases.len().saturating_sub(1) {

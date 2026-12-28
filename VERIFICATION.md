@@ -1,8 +1,11 @@
 # Verification of rocketpy_rs against RocketPy 1.13.0
 
-**Result:** for all 10 scenarios × 4 ODE solvers (40 flights), the Rust port reproduces
+**Result:** for all 16 scenarios × 4 ODE solvers (64 flights), the Rust port reproduces
 RocketPy **bit for bit**: the same integration steps, every state component at every step,
-all sampled component functions and all derived flight outputs, with 0 difference. The same
+all sampled component functions and all derived flight outputs, with 0 difference. This
+includes air brakes driven by discrete and continuous controllers (the controller call
+times and observed values are compared too) and generic/linear generic aerodynamic
+surfaces. The same
 holds for five real-world competition scripts (one solid, four hybrid motors) converted
 with `tools/rocketpy_to_toml.py`, and for randomly sampled Monte Carlo runs. All this when
 RocketPy runs with OpenBLAS's no-FMA kernel; with the machine's default kernel, the
@@ -20,11 +23,13 @@ Rust 2024 edition (release build). Hardware: Intel Core i7-10510U (laptop, 4 cor
 2. **Component checks.** Before any flight is compared, these are sampled on dense grids
    and compared: atmosphere (pressure, temperature, density, speed of sound, viscosity,
    wind), gravity, thrust, motor/rocket mass, CoM and inertia, drag curves, static margin,
-   CP position and each aerodynamic surface's lift/roll coefficients.
+   CP position, each aerodynamic surface's lift/roll coefficients (generic surfaces: their
+   six coefficient functions) and the air-brake drag curves.
 3. **Flight checks.** The complete solution array (time + 13 states at every accepted
    step), number of steps and the derived outputs: rail exit time/velocity, apogee
    (time, x, y), impact point/velocity, final time, parachute event times, max speed,
-   Mach, acceleration, dynamic pressure, stability margins, max angle of attack.
+   Mach, acceleration, dynamic pressure, stability margins, max angle of attack. With
+   controllers, every controller call (time, deployment level) is compared as well.
 4. **Two reference sets**, produced by the same RocketPy installation:
    - `reference/nofma/`: `OPENBLAS_CORETYPE=Prescott`, OpenBLAS's SSE2/SSE3 kernels
      without fused multiply-add. Their summation order is documented in source and
@@ -63,6 +68,12 @@ Reproduce: `cargo build --release && cargo test --release && .venv/bin/python ve
 | `conical_bluff_pressure_nodes` | SolidMotor, conical nose with bluffness 0.2, main on a custom pressure trigger (4-argument `sensors` form), `time_overshoot = False` (triggers checked at 20 Hz time nodes, 3 300–11 500 steps) |
 | `hybrid_airfoil` | HybridMotor (spline thrust curve, one grain) with an N₂O tank (mass-flow-rate based, irregular ramped outflow) and a pressurant tank with spherical caps; `nose_to_tail` rocket; trapezoidal fins with an airfoil lift curve (CSV, degrees); parabrakes at apogee + main |
 | `liquid_three_tanks` | LiquidMotor with a mass-based spherical fuel tank, a level-based LOX tank with caps and a mass-flow-rate based pressurant tank; elliptical fins with an airfoil lift curve (points, radians); constant temperature custom atmosphere |
+| `calisto_airbrakes_sampled` | AirBrakes with a linear deployment/Mach drag curve, discrete altitude controller at 50 Hz, initial observed variables |
+| `calisto_airbrakes_continuous` | AirBrakes with `override_rocket_drag = True`, continuous velocity controller (`sampling_rate = None`) |
+| `calisto_airbrakes_two` | two AirBrakes systems with two discrete controllers at the same rate (merged controller/parachute time nodes, controller order) |
+| `calisto_airbrakes_nodes` | as `calisto_airbrakes_sampled` with `time_overshoot = False` (controllers checked at regular time nodes) |
+| `calisto_airbrakes_solid_propulsion` | air brakes in the legacy `solid_propulsion` equations of motion |
+| `generic_surfaces` | `GenericSurface` and `LinearGenericSurface` (forcing and damping derivatives), skipped in the Barrowman CP |
 
 All use a drogue + main parachute pair with lag (apogee/height triggers unless noted) and
 rail buttons; the first eight use the Cesaroni M1670 thrust curve, the last two synthetic
@@ -116,6 +127,26 @@ For no-FMA, every value is in fact exactly equal.
 | liquid_three_tanks | RK45 | 163 | 163 of 163 | 0 (bit-identical) | 4.4e-12 | 1.6e-07 cm |
 | liquid_three_tanks | DOP853 | 80 | 80 of 80 | 0 (bit-identical) | 1.3e-07 | 0.0177 cm |
 | liquid_three_tanks | RK23 | 221 | 221 of 221 | 0 (bit-identical) | 8.3e-12 | 1.4e-07 cm |
+
+### Air brakes, controllers and generic surfaces
+
+All six scenarios × four solvers (24 flights) are bit-identical to the no-FMA reference,
+including the trajectory, the post-processed accelerations and the controller call
+schedules. Steps per solver:
+
+| scenario | LSODA | RK45 | DOP853 | RK23 |
+|---|---|---|---|---|
+| `calisto_airbrakes_sampled` | 813 | 456 | 179 | 142 |
+| `calisto_airbrakes_continuous` | 988 | 580 | 222 | 141 |
+| `calisto_airbrakes_two` | 820 | 474 | 186 | 142 |
+| `calisto_airbrakes_nodes` | 12882 | 3922 | 3814 | 5252 |
+| `calisto_airbrakes_solid_propulsion` | 375 | 202 | 157 | 102 |
+| `generic_surfaces` | 870 | 515 | 199 | 142 |
+
+`calisto_airbrakes_nodes` forces a time node every 0.1 s (controller) / 0.05 s (parachutes)
+with `time_overshoot = False`, so the solver has to stop at every node (hence the larger
+count). The RK23 runs of the air-brake scenarios also reproduce RocketPy's known
+parachutes-on-rail behaviour (`KNOWN_ROCKETPY_BUGS.md` #14), down to the 116 m apogee.
 
 ### Why the default-BLAS reference differs, and why that is RocketPy's limit
 
