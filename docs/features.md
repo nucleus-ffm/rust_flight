@@ -1,7 +1,7 @@
-# Feature overview: RocketPy 1.13 vs rocketpy_rs
+# Feature overview: RocketPy 1.13 vs Rust flight
 
 Everything marked ✅ is verified bit-identical against RocketPy 1.13.0 (with
-`OPENBLAS_CORETYPE=Prescott`, see [VERIFICATION.md](VERIFICATION.md)).
+`OPENBLAS_CORETYPE=Prescott`, see [verification.md](verification.md)).
 
 ## Covered (✅)
 
@@ -41,9 +41,9 @@ sensors (controllers can drive air brakes, but cannot read sensor measurements).
 
 | Extension | What it gives |
 |---|---|
-| **Speed** | About 145× faster per flight (75–215×). Monte Carlo is about 350× faster: 1000 flights in about 5 s. See [VERIFICATION.md](VERIFICATION.md#performance). |
+| **Speed** | About 145× faster per flight (75–215×). Monte Carlo is about 350× faster: 1000 flights in about 5 s. See [verification.md](verification.md#performance). |
 | **Reproducible Monte Carlo** | Seeded random numbers per run, so results do not depend on the number of threads. `--dump RUN` exports one sampled scenario to re-fly in RocketPy. |
-| **Bug fix switch** | Optional fixes for 12 documented RocketPy bugs ([KNOWN_ROCKETPY_BUGS.md](KNOWN_ROCKETPY_BUGS.md)), chosen one by one or all at once (`corrections = "all"`). Off by default, so the default is exact RocketPy behaviour. |
+| **Bug fix switch** | 12 optional fixes for the documented RocketPy issues ([known-rocketpy-bugs.md](known-rocketpy-bugs.md)), chosen one by one or all at once (`corrections = "all"`). Off by default, so the default is exact RocketPy behaviour. |
 | **Scenario files** | A rocket is described as plain data (TOML or JSON), with no Python code. |
 | **Converter** | `tools/rocketpy_to_toml.py` turns an existing RocketPy script into a scenario file, including thrust curves and tank inputs written as Python lambdas. |
 | **No Python at run time** | Pure Rust: no Python, NumPy or BLAS needed. |

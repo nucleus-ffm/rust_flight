@@ -112,7 +112,8 @@ fn hybrd(
     let mut fjac = vec![0.0; n * n];
     let mut r = vec![0.0; lr];
     let mut qtf = vec![0.0; n];
-    let (mut wa1, mut wa2, mut wa3, mut wa4) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    let (mut wa1, mut wa2, mut wa3, mut wa4) =
+        (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]);
     let mut info = 0;
     if n == 0 || xtol < 0.0 || maxfev == 0 || ml < 0 || mu < 0 || factor <= 0.0 {
         return (info, 0);
@@ -120,7 +121,11 @@ fn hybrd(
     fcn(x, &mut fvec);
     let mut nfev = 1usize;
     let mut fnorm = enorm(&fvec);
-    let msum = if ml + mu + 1 > n as i64 { n } else { (ml + mu + 1) as usize };
+    let msum = if ml + mu + 1 > n as i64 {
+        n
+    } else {
+        (ml + mu + 1) as usize
+    };
     let mut iter = 1;
     let (mut ncsuc, mut ncfail, mut nslow1, mut nslow2) = (0, 0, 0, 0);
     let mut delta = 0.0;
@@ -128,7 +133,9 @@ fn hybrd(
     let mut sing;
     loop {
         let mut jeval = true;
-        fdjac1(fcn, x, &fvec, &mut fjac, ldfjac, ml, mu, epsfcn, &mut wa1, &mut wa2);
+        fdjac1(
+            fcn, x, &fvec, &mut fjac, ldfjac, ml, mu, epsfcn, &mut wa1, &mut wa2,
+        );
         nfev += msum;
         qrfac(n, n, &mut fjac, ldfjac, &mut wa1, &mut wa2, &mut wa3);
         if iter == 1 {
@@ -142,7 +149,11 @@ fn hybrd(
                 wa3[j] = diag[j] * x[j];
             }
             xnorm = enorm(&wa3);
-            delta = if factor * xnorm == 0.0 { factor } else { factor * xnorm };
+            delta = if factor * xnorm == 0.0 {
+                factor
+            } else {
+                factor * xnorm
+            };
         }
         qtf[..n].copy_from_slice(&fvec[..n]);
         for j in 0..n {
@@ -188,7 +199,11 @@ fn hybrd(
             fcn(&wa2, &mut wa4);
             nfev += 1;
             let fnorm1 = enorm(&wa4);
-            let actred = if fnorm1 < fnorm { 1.0 - (fnorm1 / fnorm).pw(2.0) } else { -1.0 };
+            let actred = if fnorm1 < fnorm {
+                1.0 - (fnorm1 / fnorm).pw(2.0)
+            } else {
+                -1.0
+            };
             let mut l = 0;
             for i in 0..n {
                 let mut ssum = 0.0;
@@ -199,7 +214,11 @@ fn hybrd(
                 wa3[i] = qtf[i] + ssum;
             }
             let temp = enorm(&wa3);
-            let prered = if temp < fnorm { 1.0 - (temp / fnorm).pw(2.0) } else { 0.0 };
+            let prered = if temp < fnorm {
+                1.0 - (temp / fnorm).pw(2.0)
+            } else {
+                0.0
+            };
             let ratio = if prered > 0.0 { actred / prered } else { 0.0 };
             if ratio < 0.1 {
                 ncsuc = 0;
@@ -278,8 +297,20 @@ fn hybrd(
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "mirrors MINPACK `dogleg` argument for argument")]
-fn dogleg(n: usize, r: &[f64], diag: &[f64], qtb: &[f64], delta: f64, x: &mut [f64], wa1: &mut [f64], wa2: &mut [f64]) {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors MINPACK `dogleg` argument for argument"
+)]
+fn dogleg(
+    n: usize,
+    r: &[f64],
+    diag: &[f64],
+    qtb: &[f64],
+    delta: f64,
+    x: &mut [f64],
+    wa1: &mut [f64],
+    wa2: &mut [f64],
+) {
     let mut jj = (n * (n + 1)) / 2;
     for k in 0..n {
         let j = n - k - 1;
@@ -359,7 +390,10 @@ fn dogleg(n: usize, r: &[f64], diag: &[f64], qtb: &[f64], delta: f64, x: &mut [f
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "mirrors MINPACK `fdjac1` argument for argument")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors MINPACK `fdjac1` argument for argument"
+)]
 fn fdjac1(
     fcn: &mut dyn FnMut(&[f64], &mut [f64]),
     x: &mut [f64],
@@ -462,7 +496,15 @@ fn qform(m: usize, n: usize, q: &mut [f64], ldq: usize, wa: &mut [f64]) {
 }
 
 /// `qrfac` with `pivot = 0` (the only mode `hybrd` uses).
-fn qrfac(m: usize, n: usize, a: &mut [f64], lda: usize, rdiag: &mut [f64], acnorm: &mut [f64], wa: &mut [f64]) {
+fn qrfac(
+    m: usize,
+    n: usize,
+    a: &mut [f64],
+    lda: usize,
+    rdiag: &mut [f64],
+    acnorm: &mut [f64],
+    wa: &mut [f64],
+) {
     for j in 0..n {
         acnorm[j] = enorm(&a[j * lda..j * lda + m]);
         rdiag[j] = acnorm[j];
@@ -557,7 +599,11 @@ fn r1updt(m: usize, n: usize, s: &mut [f64], u: &[f64], v: &mut [f64], w: &mut [
                     let ccotan = v[n - 1] / v[j - 1];
                     ssin = 0.5 / (0.25 + 0.25 * (ccotan * ccotan)).sqrt();
                     ccos = ssin * ccotan;
-                    tau = if ccos.abs() * GIANT > 1.0 { 1.0 / ccos } else { 1.0 };
+                    tau = if ccos.abs() * GIANT > 1.0 {
+                        1.0 / ccos
+                    } else {
+                        1.0
+                    };
                 } else {
                     let ttan = v[j - 1] / v[n - 1];
                     ccos = 0.5 / (0.25 + 0.25 * (ttan * ttan)).sqrt();
@@ -588,7 +634,11 @@ fn r1updt(m: usize, n: usize, s: &mut [f64], u: &[f64], v: &mut [f64], w: &mut [
                     let ccotan = s[jj - 1] / w[j - 1];
                     ssin = 0.5 / (0.25 + 0.25 * ccotan.pw(2.0)).sqrt();
                     ccos = ssin * ccotan;
-                    tau = if ccos.abs() * GIANT > 1.0 { 1.0 / ccos } else { 1.0 };
+                    tau = if ccos.abs() * GIANT > 1.0 {
+                        1.0 / ccos
+                    } else {
+                        1.0
+                    };
                 } else {
                     let ttan = w[j - 1] / s[jj - 1];
                     ccos = 0.5 / (0.25 + 0.25 * ttan.pw(2.0)).sqrt();

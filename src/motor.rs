@@ -1,9 +1,9 @@
 //! Port of `rocketpy.motors` (Motor base, GenericMotor, SolidMotor,
 //! LiquidMotor, HybridMotor). Tanks live in [`crate::tank`].
 
-use crate::pymath::PyPow;
 use crate::corrections::Corrections;
-use crate::function::{linspace, Extrap, Function, Interp};
+use crate::function::{Extrap, Function, Interp, linspace};
+use crate::pymath::PyPow;
 use crate::tank::{Tank, TankConfig};
 use crate::tools::parallel_axis_theorem_from_com;
 use std::f64::consts::PI;
@@ -18,7 +18,10 @@ pub enum ThrustSource {
     Points(Vec<(f64, f64)>),
     /// RocketPy's final thrust curve (already discretized and clipped to
     /// `burn_time`, as written by the converter): used exactly as given.
-    Final { points: Vec<(f64, f64)>, interp: Interp },
+    Final {
+        points: Vec<(f64, f64)>,
+        interp: Interp,
+    },
     Constant(f64),
 }
 
@@ -62,7 +65,7 @@ pub enum MotorKind {
         tanks: Vec<PositionedTank>,
         /// Number of tanks attached when RocketPy first evaluated (and
         /// cached) `propellant_initial_mass`; `None` = all tanks. See
-        /// KNOWN_ROCKETPY_BUGS.md #13.
+        /// docs/known-rocketpy-bugs.md #13.
         initial_mass_tank_count: Option<usize>,
     },
     /// `HybridMotor` (a SolidMotor part + a LiquidMotor part).
@@ -145,7 +148,8 @@ impl Grains {
                 let factor = volume_diff / (2.0 * PI * (ri * h).pw(2.0));
                 (factor * h, factor * ri, 0.0, 0.0)
             } else {
-                let factor = volume_diff / (2.0 * PI * (r_out.pw(2.0) - ri.pw(2.0) + ri * h).pw(2.0));
+                let factor =
+                    volume_diff / (2.0 * PI * (r_out.pw(2.0) - ri.pw(2.0) + ri * h).pw(2.0));
                 let drr = factor * (h - 2.0 * ri);
                 let drh = factor * ri;
                 (drr, drh, -2.0 * drr, -2.0 * drh)
@@ -161,10 +165,18 @@ impl Grains {
             &terminate,
         );
         let grain_burn_out = *ts.last().unwrap();
-        let grain_inner_radius =
-            Function::from_sorted(ts.clone(), ys.iter().map(|y| y[0]).collect(), Some(interp), Some(Extrap::Constant));
-        let grain_height =
-            Function::from_sorted(ts.clone(), ys.iter().map(|y| y[1]).collect(), Some(interp), Some(Extrap::Constant));
+        let grain_inner_radius = Function::from_sorted(
+            ts.clone(),
+            ys.iter().map(|y| y[0]).collect(),
+            Some(interp),
+            Some(Extrap::Constant),
+        );
+        let grain_height = Function::from_sorted(
+            ts.clone(),
+            ys.iter().map(|y| y[1]).collect(),
+            Some(interp),
+            Some(Extrap::Constant),
+        );
         // grain_volume = pi * (R^2 - r^2) * h
         let cross = grain_inner_radius.pows(2.0).rsubs(r_out.pw(2.0)).rmuls(PI);
         let grain_volume = cross.mul(&grain_height);
@@ -177,7 +189,10 @@ impl Grains {
         );
         // propellant inertias
         let grain_mass = propellant_mass.divs(n_grain);
-        let a = grain_inner_radius.pows(2.0).radds(r_out.pw(2.0)).rmuls(1.0 / 4.0);
+        let a = grain_inner_radius
+            .pows(2.0)
+            .radds(r_out.pw(2.0))
+            .rmuls(1.0 / 4.0);
         let b = grain_height.pows(2.0).rmuls(1.0 / 12.0);
         let grain_inertia11 = grain_mass.mul(&a.add(&b));
         let initial_value = (n_grain - 1.0) / 2.0;
@@ -188,7 +203,9 @@ impl Grains {
         let d2: Vec<f64> = d.iter().map(|v| v * v).collect();
         let sum_d2 = np_sum(&d2);
         let i11 = grain_inertia11.rmuls(n_grain).add(&grain_mass.muls(sum_d2));
-        let i33 = propellant_mass.rmuls(1.0 / 2.0).mul(&grain_inner_radius.pows(2.0).radds(r_out.pw(2.0)));
+        let i33 = propellant_mass
+            .rmuls(1.0 / 2.0)
+            .mul(&grain_inner_radius.pows(2.0).radds(r_out.pw(2.0)));
         SolidPart {
             propellant_mass,
             center_of_propellant_mass,
@@ -221,15 +238,25 @@ fn py_sum(fs: impl Iterator<Item = Function>) -> Function {
 
 fn liquid_part(tanks: &[(Tank, f64)]) -> LiquidPart {
     let propellant_mass = py_sum(tanks.iter().map(|(t, _)| t.fluid_mass.clone()));
-    let mass_flow_rate = py_sum(tanks.iter().map(|(t, _)| t.net_mass_flow_rate.clone())).with_extrap(Extrap::Zero);
+    let mass_flow_rate =
+        py_sum(tanks.iter().map(|(t, _)| t.net_mass_flow_rate.clone())).with_extrap(Extrap::Zero);
     let total_mass = py_sum(tanks.iter().map(|(t, _)| t.fluid_mass.clone()));
-    let mass_balance = py_sum(tanks.iter().map(|(t, pos)| t.fluid_mass.mul(&t.center_of_mass.radds(*pos))));
+    let mass_balance = py_sum(
+        tanks
+            .iter()
+            .map(|(t, pos)| t.fluid_mass.mul(&t.center_of_mass.radds(*pos))),
+    );
     let center_of_propellant_mass = mass_balance.div(&total_mass);
     let i11 = py_sum(tanks.iter().map(|(t, pos)| {
         let distance = t.center_of_mass.radds(*pos).sub(&center_of_propellant_mass);
         t.inertia.add(&t.fluid_mass.mul(&distance.pows(2.0)))
     }));
-    LiquidPart { propellant_mass, mass_flow_rate, center_of_propellant_mass, i11 }
+    LiquidPart {
+        propellant_mass,
+        mass_flow_rate,
+        center_of_propellant_mass,
+        i11,
+    }
 }
 
 /// `LiquidMotor.propellant_initial_mass` as cached by RocketPy: the
@@ -374,20 +401,34 @@ impl Motor {
         let (description, raw_thrust) = match &cfg.thrust_source {
             ThrustSource::EngFile(path) => {
                 let (d, pts) = import_eng(path);
-                (Some(d), Function::from_points(&pts, Some(interp), Some(Extrap::Zero)))
+                (
+                    Some(d),
+                    Function::from_points(&pts, Some(interp), Some(Extrap::Zero)),
+                )
             }
-            ThrustSource::CsvFile(path) => {
-                (None, Function::from_points(&crate::function::load_csv_points(path), Some(interp), Some(Extrap::Zero)))
-            }
-            ThrustSource::Points(pts) => (None, Function::from_points(pts, Some(interp), Some(Extrap::Zero))),
-            ThrustSource::Final { points, interp } => {
-                (None, Function::from_points(points, Some(*interp), Some(Extrap::Zero)))
-            }
+            ThrustSource::CsvFile(path) => (
+                None,
+                Function::from_points(
+                    &crate::function::load_csv_points(path),
+                    Some(interp),
+                    Some(Extrap::Zero),
+                ),
+            ),
+            ThrustSource::Points(pts) => (
+                None,
+                Function::from_points(pts, Some(interp), Some(Extrap::Zero)),
+            ),
+            ThrustSource::Final { points, interp } => (
+                None,
+                Function::from_points(points, Some(*interp), Some(Extrap::Zero)),
+            ),
             ThrustSource::Constant(v) => (None, Function::constant(*v)),
         };
         let dry_mass = match (cfg.dry_mass, &description) {
             (Some(m), _) => m,
-            (None, Some(d)) => d[d.len() - 2].parse::<f64>().unwrap() - d[d.len() - 3].parse::<f64>().unwrap(),
+            (None, Some(d)) => {
+                d[d.len() - 2].parse::<f64>().unwrap() - d[d.len() - 3].parse::<f64>().unwrap()
+            }
             (None, None) => panic!("Dry mass must be specified."),
         };
         let burn_time = match cfg.burn_time {
@@ -417,7 +458,14 @@ impl Motor {
         let total_impulse = thrust.integral(burn_time.0, burn_time.1);
 
         let inertia6: [f64; 6] = if cfg.dry_inertia.len() == 3 {
-            [cfg.dry_inertia[0], cfg.dry_inertia[1], cfg.dry_inertia[2], 0.0, 0.0, 0.0]
+            [
+                cfg.dry_inertia[0],
+                cfg.dry_inertia[1],
+                cfg.dry_inertia[2],
+                0.0,
+                0.0,
+                0.0,
+            ]
         } else {
             [
                 cfg.dry_inertia[0],
@@ -430,17 +478,25 @@ impl Motor {
         };
 
         match &cfg.kind {
-            MotorKind::Generic { chamber_radius, chamber_height, chamber_position, propellant_initial_mass } => {
+            MotorKind::Generic {
+                chamber_radius,
+                chamber_height,
+                chamber_position,
+                propellant_initial_mass,
+            } => {
                 let m0 = *propellant_initial_mass;
                 let cdm = match cfg.center_of_dry_mass_position {
                     Some(v) if v != 0.0 || corr.explicit_zero => v,
                     _ => *chamber_position,
                 };
                 let average_exhaust_velocity = total_impulse / m0;
-                let total_mass_flow_rate = thrust.divs(-average_exhaust_velocity).with_extrap(Extrap::Zero);
+                let total_mass_flow_rate = thrust
+                    .divs(-average_exhaust_velocity)
+                    .with_extrap(Extrap::Zero);
                 let propellant_mass = total_mass_flow_rate.integral_function(100).adds(m0);
                 let total_mass = propellant_mass.adds(dry_mass);
-                let exhaust_velocity = Function::constant(total_impulse / m0).set_discrete_based_on_model(&thrust);
+                let exhaust_velocity =
+                    Function::constant(total_impulse / m0).set_discrete_based_on_model(&thrust);
                 let mass_flow_rate = thrust.rmuls(-1.0).div(&exhaust_velocity);
                 let center_of_propellant_mass =
                     Function::constant(*chamber_position).set_discrete_based_on_model(&thrust);
@@ -451,7 +507,11 @@ impl Motor {
                     .divs(12.0)
                     .recast(None, None)
                     .set_discrete_based_on_model(&thrust);
-                let p33 = propellant_mass.muls(r2).divs(2.0).recast(None, None).set_discrete_based_on_model(&thrust);
+                let p33 = propellant_mass
+                    .muls(r2)
+                    .divs(2.0)
+                    .recast(None, None)
+                    .set_discrete_based_on_model(&thrust);
                 let zero = Function::constant(0.0).set_discrete_based_on_model(&thrust);
                 let propellant_i = [p11.clone(), p11, p33, zero.clone(), zero.clone(), zero];
                 Motor::finish(
@@ -497,14 +557,25 @@ impl Motor {
                 };
                 let m0 = grains.initial_mass();
                 let average_exhaust_velocity = total_impulse / m0;
-                let total_mass_flow_rate = thrust.divs(-average_exhaust_velocity).with_extrap(Extrap::Zero);
+                let total_mass_flow_rate = thrust
+                    .divs(-average_exhaust_velocity)
+                    .with_extrap(Extrap::Zero);
                 let mass_flow_rate = total_mass_flow_rate.clone();
                 let solid = grains.evaluate(&thrust, &mass_flow_rate, interp);
                 let propellant_mass = solid.propellant_mass.clone();
                 let total_mass = propellant_mass.adds(dry_mass);
                 let zero = Function::constant(0.0);
-                let propellant_i = [solid.i11.clone(), solid.i11, solid.i33, zero.clone(), zero.clone(), zero];
-                let cdm = cfg.center_of_dry_mass_position.expect("center_of_dry_mass_position required");
+                let propellant_i = [
+                    solid.i11.clone(),
+                    solid.i11,
+                    solid.i33,
+                    zero.clone(),
+                    zero.clone(),
+                    zero,
+                ];
+                let cdm = cfg
+                    .center_of_dry_mass_position
+                    .expect("center_of_dry_mass_position required");
                 Motor::finish(
                     cfg,
                     thrust,
@@ -524,17 +595,37 @@ impl Motor {
                     Some(solid.grain_burn_out),
                 )
             }
-            MotorKind::Liquid { tanks, initial_mass_tank_count } => {
+            MotorKind::Liquid {
+                tanks,
+                initial_mass_tank_count,
+            } => {
                 assert!(!tanks.is_empty(), "a LiquidMotor needs at least one tank");
-                let tanks: Vec<(Tank, f64)> = tanks.iter().map(|pt| (Tank::new(&pt.tank), pt.position)).collect();
+                let tanks: Vec<(Tank, f64)> = tanks
+                    .iter()
+                    .map(|pt| (Tank::new(&pt.tank), pt.position))
+                    .collect();
                 let liquid = liquid_part(&tanks);
-                let count = if corr.tank_initial_mass { tanks.len() } else { initial_mass_tank_count.unwrap_or(tanks.len()) };
+                let count = if corr.tank_initial_mass {
+                    tanks.len()
+                } else {
+                    initial_mass_tank_count.unwrap_or(tanks.len())
+                };
                 let m0 = liquid_initial_mass(&tanks, count, burn_start_time);
-                let total_mass_flow_rate = thrust.divs(-(total_impulse / m0)).with_extrap(Extrap::Zero);
+                let total_mass_flow_rate =
+                    thrust.divs(-(total_impulse / m0)).with_extrap(Extrap::Zero);
                 let total_mass = liquid.propellant_mass.adds(dry_mass);
                 let zero = Function::constant(0.0);
-                let propellant_i = [liquid.i11.clone(), liquid.i11, zero.clone(), zero.clone(), zero.clone(), zero];
-                let cdm = cfg.center_of_dry_mass_position.expect("center_of_dry_mass_position required");
+                let propellant_i = [
+                    liquid.i11.clone(),
+                    liquid.i11,
+                    zero.clone(),
+                    zero.clone(),
+                    zero.clone(),
+                    zero,
+                ];
+                let cdm = cfg
+                    .center_of_dry_mass_position
+                    .expect("center_of_dry_mass_position required");
                 Motor::finish(
                     cfg,
                     thrust,
@@ -554,11 +645,20 @@ impl Motor {
                     None,
                 )
             }
-            MotorKind::Hybrid { grains, tanks, initial_mass_tank_count } => {
-                let tanks: Vec<(Tank, f64)> = tanks.iter().map(|pt| (Tank::new(&pt.tank), pt.position)).collect();
+            MotorKind::Hybrid {
+                grains,
+                tanks,
+                initial_mass_tank_count,
+            } => {
+                let tanks: Vec<(Tank, f64)> = tanks
+                    .iter()
+                    .map(|pt| (Tank::new(&pt.tank), pt.position))
+                    .collect();
                 let solid_m0 = grains.initial_mass();
                 // SolidMotor.__init__ evaluates the grains with its own mass flow
-                let own_total_mfr = thrust.divs(-(total_impulse / solid_m0)).with_extrap(Extrap::Zero);
+                let own_total_mfr = thrust
+                    .divs(-(total_impulse / solid_m0))
+                    .with_extrap(Extrap::Zero);
                 let (solid, m0, total_mass_flow_rate, liquid) = if tanks.is_empty() {
                     let solid = grains.evaluate(&thrust, &own_total_mfr, interp);
                     // HybridMotor.propellant_initial_mass with an empty LiquidMotor
@@ -596,24 +696,34 @@ impl Motor {
                         i11 = solid
                             .i11
                             .add(&solid.propellant_mass.mul(&solid_cm_to_cm.pows(2.0)))
-                            .add(&l.i11.add(&l.propellant_mass.mul(&liquid_cm_to_cm.pows(2.0))));
+                            .add(
+                                &l.i11
+                                    .add(&l.propellant_mass.mul(&liquid_cm_to_cm.pows(2.0))),
+                            );
                         i33 = solid.i33.add(&Function::constant(0.0));
                     }
                     None => {
                         let empty = Function::constant(0.0);
                         propellant_mass = solid.propellant_mass.add(&empty);
                         mass_flow_rate = own_total_mfr.add(&empty).with_extrap(Extrap::Zero);
-                        let mass_balance = solid.propellant_mass.mul(&solid.center_of_propellant_mass).add(&empty);
+                        let mass_balance = solid
+                            .propellant_mass
+                            .mul(&solid.center_of_propellant_mass)
+                            .add(&empty);
                         cpm = mass_balance.div(&propellant_mass);
                         let solid_cm_to_cm = solid.center_of_propellant_mass.sub(&cpm);
-                        i11 = solid.i11.add(&solid.propellant_mass.mul(&solid_cm_to_cm.pows(2.0)));
+                        i11 = solid
+                            .i11
+                            .add(&solid.propellant_mass.mul(&solid_cm_to_cm.pows(2.0)));
                         i33 = solid.i33.add(&empty);
                     }
                 }
                 let total_mass = propellant_mass.adds(dry_mass);
                 let zero = Function::constant(0.0);
                 let propellant_i = [i11.clone(), i11, i33, zero.clone(), zero.clone(), zero];
-                let cdm = cfg.center_of_dry_mass_position.expect("center_of_dry_mass_position required");
+                let cdm = cfg
+                    .center_of_dry_mass_position
+                    .expect("center_of_dry_mass_position required");
                 Motor::finish(
                     cfg,
                     thrust,
@@ -745,8 +855,17 @@ fn solve_grain_geometry(
     event: &dyn Fn(f64, &[f64]) -> f64,
 ) -> (Vec<f64>, Vec<Vec<f64>>) {
     use crate::lsoda::LsodaSolver;
-    use crate::ode::{brentq, Status};
-    let mut solver = LsodaSolver::new(t_span.0, y0, t_span.1, f64::INFINITY, 0.0, 1e-11, &[1e-12], true);
+    use crate::ode::{Status, brentq};
+    let mut solver = LsodaSolver::new(
+        t_span.0,
+        y0,
+        t_span.1,
+        f64::INFINITY,
+        0.0,
+        1e-11,
+        &[1e-12],
+        true,
+    );
     let mut ts = vec![t_span.0];
     let mut ys = vec![y0.to_vec()];
     let mut g = event(t_span.0, y0);
@@ -759,7 +878,12 @@ fn solve_grain_geometry(
         let g_new = event(t, &y);
         if g >= 0.0 && g_new <= 0.0 {
             let sol = solver.dense_output();
-            let root = brentq(&|tt| event(tt, &sol.eval(tt)), solver.t_old.unwrap(), t, 4.0 * f64::EPSILON);
+            let root = brentq(
+                &|tt| event(tt, &sol.eval(tt)),
+                solver.t_old.unwrap(),
+                t,
+                4.0 * f64::EPSILON,
+            );
             t = root;
             y = sol.eval(root);
             ts.push(t);

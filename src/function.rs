@@ -11,8 +11,8 @@
 //! * callables are evaluated on complex numbers so complex-step derivatives
 //!   are available, exactly as RocketPy does with Python lambdas.
 
-use crate::pymath::PyPow;
 use crate::complex::C;
+use crate::pymath::PyPow;
 use std::cell::{Cell, OnceCell};
 use std::fmt;
 use std::rc::Rc;
@@ -56,10 +56,19 @@ impl Extrap {
 }
 
 enum Poly {
-    Linear { slopes: Vec<f64> },
-    Cubic { a: Vec<f64>, b: Vec<f64>, c: Vec<f64>, d: Vec<f64> },
+    Linear {
+        slopes: Vec<f64>,
+    },
+    Cubic {
+        a: Vec<f64>,
+        b: Vec<f64>,
+        c: Vec<f64>,
+        d: Vec<f64>,
+    },
     /// Ascending coefficients.
-    Polynomial { coeffs: Vec<f64> },
+    Polynomial {
+        coeffs: Vec<f64>,
+    },
 }
 
 /// A 1-D sampled function with its interpolation/extrapolation strategy.
@@ -223,7 +232,12 @@ fn fit_akima(x: &[f64], y: &[f64]) -> Poly {
     let h = diff(x);
     let m: Vec<f64> = (0..n - 1).map(|i| (y[i + 1] - y[i]) / h[i]).collect();
     if n == 2 {
-        return Poly::Cubic { a: vec![y[0]], b: vec![m[0]], c: vec![0.0], d: vec![0.0] };
+        return Poly::Cubic {
+            a: vec![y[0]],
+            b: vec![m[0]],
+            c: vec![0.0],
+            d: vec![0.0],
+        };
     }
     let mut me = vec![0.0; n + 3];
     me[2..n + 1].copy_from_slice(&m);
@@ -239,14 +253,26 @@ fn fit_akima(x: &[f64], y: &[f64]) -> Poly {
         let ml = me[i + 1];
         let mr = me[i + 2];
         let wsum = w1 + w2;
-        t[i] = if wsum > 0.0 { (w1 * ml + w2 * mr) / wsum } else { 0.5 * (ml + mr) };
+        t[i] = if wsum > 0.0 {
+            (w1 * ml + w2 * mr) / wsum
+        } else {
+            0.5 * (ml + mr)
+        };
     }
     hermite_from_slopes(x, y, &t)
 }
 
 fn pchip_edge_slope(h0: f64, h1: f64, m0: f64, m1: f64) -> f64 {
     let mut t = ((2.0 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
-    let sign = |v: f64| if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 };
+    let sign = |v: f64| {
+        if v > 0.0 {
+            1.0
+        } else if v < 0.0 {
+            -1.0
+        } else {
+            0.0
+        }
+    };
     if sign(t) != sign(m0) {
         t = 0.0;
     } else if sign(m0) != sign(m1) && t.abs() > 3.0 * m0.abs() {
@@ -273,7 +299,11 @@ fn fit_pchip(x: &[f64], y: &[f64]) -> Poly {
     }
     let (h1a, m1a) = if n > 2 { (h[1], m[1]) } else { (h[0], m[0]) };
     t[0] = pchip_edge_slope(h[0], h1a, m[0], m1a);
-    let (hb, mb) = if n > 2 { (h[n - 3], m[n - 3]) } else { (h[n - 2], m[n - 2]) };
+    let (hb, mb) = if n > 2 {
+        (h[n - 3], m[n - 3])
+    } else {
+        (h[n - 2], m[n - 2])
+    };
     t[n - 1] = pchip_edge_slope(h[n - 2], hb, m[n - 2], mb);
     hermite_from_slopes(x, y, &t)
 }
@@ -313,7 +343,9 @@ impl ArrayFn {
         } else {
             match interp {
                 Interp::Linear => Poly::Linear {
-                    slopes: (0..x.len() - 1).map(|i| (y[i + 1] - y[i]) / (x[i + 1] - x[i])).collect(),
+                    slopes: (0..x.len() - 1)
+                        .map(|i| (y[i + 1] - y[i]) / (x[i + 1] - x[i]))
+                        .collect(),
                 },
                 Interp::Spline => fit_spline(&x, &y),
                 Interp::Akima => fit_akima(&x, &y),
@@ -327,7 +359,15 @@ impl ArrayFn {
                 },
             }
         };
-        ArrayFn { x, y, interp, extrap, poly, cum: OnceCell::new(), hint: Cell::new(0) }
+        ArrayFn {
+            x,
+            y,
+            interp,
+            extrap,
+            poly,
+            cum: OnceCell::new(),
+            hint: Cell::new(0),
+        }
     }
 
     #[inline]
@@ -409,7 +449,10 @@ impl ArrayFn {
             Poly::Cubic { a, b, c, d } => {
                 let i = self.find(xq.re);
                 let t = xq - self.x[i];
-                C::npc(a[i], 0.0) + C::npc(b[i], 0.0) * t + C::npc(c[i], 0.0) * t.pw(2.0) + C::npc(d[i], 0.0) * t.pw(3.0)
+                C::npc(a[i], 0.0)
+                    + C::npc(b[i], 0.0) * t
+                    + C::npc(c[i], 0.0) * t.pw(2.0)
+                    + C::npc(d[i], 0.0) * t.pw(3.0)
             }
             Poly::Polynomial { coeffs } => {
                 let mut r = C::npc(coeffs[coeffs.len() - 1], 0.0);
@@ -467,7 +510,9 @@ impl ArrayFn {
                 if coeffs.len() < 3 {
                     return 0.0;
                 }
-                let dc: Vec<f64> = (2..coeffs.len()).map(|k| coeffs[k] * (k * (k - 1)) as f64).collect();
+                let dc: Vec<f64> = (2..coeffs.len())
+                    .map(|k| coeffs[k] * (k * (k - 1)) as f64)
+                    .collect();
                 let mut r = dc[dc.len() - 1];
                 for c in dc.iter().rev().skip(1) {
                     r = r * xq + c;
@@ -527,7 +572,11 @@ impl ArrayFn {
                 let i = self.find(xq);
                 let t = xq - self.x[i];
                 let t2 = if vec { t * t } else { t.pw(2.0) };
-                cum[i] + a[i] * t + b[i] * t2 / 2.0 + c[i] * t.pw(3.0) / 3.0 + d[i] * t.pw(4.0) / 4.0
+                cum[i]
+                    + a[i] * t
+                    + b[i] * t2 / 2.0
+                    + c[i] * t.pw(3.0) / 3.0
+                    + d[i] * t.pw(4.0) / 4.0
             }
             Poly::Polynomial { coeffs } => {
                 // antiderivative coefficients [0, c0/1, c1/2, ...]
@@ -596,7 +645,13 @@ impl ArrayFn {
         } else {
             match self.extrap {
                 Extrap::Zero => 0.0,
-                Extrap::Constant => if xq < self.x_min() { self.y[0] } else { *self.y.last().unwrap() },
+                Extrap::Constant => {
+                    if xq < self.x_min() {
+                        self.y[0]
+                    } else {
+                        *self.y.last().unwrap()
+                    }
+                }
                 Extrap::Natural => unreachable!(),
             }
         }
@@ -692,7 +747,13 @@ impl fmt::Debug for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Function::Scalar(v) => write!(f, "Function::Scalar({v})"),
-            Function::Array(a) => write!(f, "Function::Array(n={}, {:?}, {:?})", a.x.len(), a.interp, a.extrap),
+            Function::Array(a) => write!(
+                f,
+                "Function::Array(n={}, {:?}, {:?})",
+                a.x.len(),
+                a.interp,
+                a.extrap
+            ),
             Function::Callable(_) => write!(f, "Function::Callable"),
         }
     }
@@ -763,7 +824,11 @@ impl Function {
 
     /// Array Function from (x, y) points. Points are sorted by x (like
     /// RocketPy's validation). `interp`/`extrap` default to spline/constant.
-    pub fn from_points(points: &[(f64, f64)], interp: Option<Interp>, extrap: Option<Extrap>) -> Function {
+    pub fn from_points(
+        points: &[(f64, f64)],
+        interp: Option<Interp>,
+        extrap: Option<Extrap>,
+    ) -> Function {
         let mut pts = points.to_vec();
         pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let x = pts.iter().map(|p| p.0).collect();
@@ -771,7 +836,12 @@ impl Function {
         Function::from_sorted(x, y, interp, extrap)
     }
 
-    pub fn from_sorted(x: Vec<f64>, y: Vec<f64>, interp: Option<Interp>, extrap: Option<Extrap>) -> Function {
+    pub fn from_sorted(
+        x: Vec<f64>,
+        y: Vec<f64>,
+        interp: Option<Interp>,
+        extrap: Option<Extrap>,
+    ) -> Function {
         Function::Array(Rc::new(ArrayFn::new(
             x,
             y,
@@ -855,7 +925,11 @@ impl Function {
     /// `Function.differentiate(x, dx, order)`.
     pub fn differentiate(&self, x: f64, dx: f64, order: u8) -> f64 {
         if let Function::Array(a) = self {
-            return if order == 1 { a.derivative(x) } else { a.second_derivative(x) };
+            return if order == 1 {
+                a.derivative(x)
+            } else {
+                a.second_derivative(x)
+            };
         }
         if order == 1 {
             (self.get(x + dx) - self.get(x - dx)) / (2.0 * dx)
@@ -917,7 +991,14 @@ impl Function {
     }
 
     /// `set_discrete(lower, upper, samples, interpolation, extrapolation)`.
-    pub fn set_discrete(&self, lower: f64, upper: f64, samples: usize, interp: Interp, extrap: Extrap) -> Function {
+    pub fn set_discrete(
+        &self,
+        lower: f64,
+        upper: f64,
+        samples: usize,
+        interp: Interp,
+        extrap: Extrap,
+    ) -> Function {
         let xs = linspace(lower, upper, samples);
         let ys = self.get_vectorized(&xs);
         Function::from_sorted(xs, ys, Some(interp), Some(extrap))
@@ -937,7 +1018,9 @@ impl Function {
     /// `integral_function(lower, upper, datapoints)` for array sources:
     /// `definite_integral(lower, linspace(lower, upper, datapoints))`.
     pub fn integral_function_between(&self, lower: f64, upper: f64, datapoints: usize) -> Function {
-        let arr = self.array().expect("integral_function_between needs an array source");
+        let arr = self
+            .array()
+            .expect("integral_function_between needs an array source");
         let xs = linspace(lower, upper, datapoints);
         let base = arr.integral(lower);
         let ys = xs.iter().map(|&x| arr.integral_vec(x) - base).collect();
@@ -958,7 +1041,12 @@ impl Function {
                         a.x_max()
                     );
                 }
-                Function::from_sorted(b.x.clone(), self.get_vectorized(&b.y), Some(a.interp), Some(a.extrap))
+                Function::from_sorted(
+                    b.x.clone(),
+                    self.get_vectorized(&b.y),
+                    Some(a.interp),
+                    Some(a.extrap),
+                )
             }
             _ => {
                 let (f, g) = (self.clone(), inner.clone());
@@ -970,14 +1058,22 @@ impl Function {
     /// `Function.identity_function()`.
     pub fn identity_function(&self) -> Function {
         match self {
-            Function::Array(a) => Function::from_sorted(a.x.clone(), a.x.clone(), Some(Interp::Linear), Some(Extrap::Natural)),
+            Function::Array(a) => Function::from_sorted(
+                a.x.clone(),
+                a.x.clone(),
+                Some(Interp::Linear),
+                Some(Extrap::Natural),
+            ),
             _ => Function::from_fn(|x| x),
         }
     }
 
     /// `Function.max` / `Function.min` (of the y values).
     pub fn y_max(&self) -> f64 {
-        self.y_array().iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+        self.y_array()
+            .iter()
+            .cloned()
+            .fold(f64::NEG_INFINITY, f64::max)
     }
     pub fn y_min(&self) -> f64 {
         self.y_array().iter().cloned().fold(f64::INFINITY, f64::min)
@@ -1012,7 +1108,9 @@ impl Function {
 
     /// `inverse_function()` for array sources.
     pub fn inverse_function(&self) -> Function {
-        let a = self.array().expect("inverse_function needs an array source");
+        let a = self
+            .array()
+            .expect("inverse_function needs an array source");
         let pts: Vec<(f64, f64)> = a.x.iter().zip(a.y.iter()).map(|(&x, &y)| (y, x)).collect();
         Function::from_points(&pts, Some(a.interp), Some(a.extrap))
     }
@@ -1052,7 +1150,11 @@ impl Function {
                 Function::from_fn(move |x| op_c(op, C::real(sv), g.get_c(x)))
             }
             (Function::Array(a), Function::Array(b)) if a.x == b.x => {
-                let y = a.y.iter().zip(b.y.iter()).map(|(&p, &q)| op_np(op, p, q, false)).collect();
+                let y =
+                    a.y.iter()
+                        .zip(b.y.iter())
+                        .map(|(&p, &q)| op_np(op, p, q, false))
+                        .collect();
                 Function::from_sorted(a.x.clone(), y, Some(a.interp), Some(a.extrap))
             }
             (f, g) => {
@@ -1175,7 +1277,14 @@ pub fn load_csv_points(path: &str) -> Vec<(f64, f64)> {
     clippy::excessive_precision,
     reason = "nodes/weights copied verbatim from QUADPACK dqk15 so they can be diffed against it; the literals round to the same f64, hand-truncating them only risks typos"
 )]
-pub fn adaptive_gk(f: &dyn Fn(f64) -> f64, a: f64, b: f64, epsabs: f64, epsrel: f64, depth: u32) -> f64 {
+pub fn adaptive_gk(
+    f: &dyn Fn(f64) -> f64,
+    a: f64,
+    b: f64,
+    epsabs: f64,
+    epsrel: f64,
+    depth: u32,
+) -> f64 {
     const XGK: [f64; 8] = [
         0.991455371120812639206854697526329,
         0.949107912342758524526189684047851,
@@ -1221,7 +1330,8 @@ pub fn adaptive_gk(f: &dyn Fn(f64) -> f64, a: f64, b: f64, epsabs: f64, epsrel: 
     if err <= epsabs.max(epsrel * rk.abs()) || depth > 40 {
         rk
     } else {
-        adaptive_gk(f, a, c, epsabs / 2.0, epsrel, depth + 1) + adaptive_gk(f, c, b, epsabs / 2.0, epsrel, depth + 1)
+        adaptive_gk(f, a, c, epsabs / 2.0, epsrel, depth + 1)
+            + adaptive_gk(f, c, b, epsabs / 2.0, epsrel, depth + 1)
     }
 }
 
@@ -1231,7 +1341,11 @@ mod tests {
 
     #[test]
     fn linear_interp_and_extrap() {
-        let f = Function::from_points(&[(0.0, 0.0), (1.0, 2.0), (2.0, 3.0)], Some(Interp::Linear), None);
+        let f = Function::from_points(
+            &[(0.0, 0.0), (1.0, 2.0), (2.0, 3.0)],
+            Some(Interp::Linear),
+            None,
+        );
         assert_eq!(f.get(0.5), 1.0);
         assert_eq!(f.get(1.5), 2.5);
         assert_eq!(f.get(-1.0), 0.0);
@@ -1260,7 +1374,12 @@ mod tests {
     #[test]
     fn dgtsv_solves() {
         // [[4,1,0],[1,4,1],[0,1,4]] x = [1,2,3]
-        let x = dgtsv(vec![1.0, 1.0], vec![4.0, 4.0, 4.0], vec![1.0, 1.0], vec![1.0, 2.0, 3.0]);
+        let x = dgtsv(
+            vec![1.0, 1.0],
+            vec![4.0, 4.0, 4.0],
+            vec![1.0, 1.0],
+            vec![1.0, 2.0, 3.0],
+        );
         let r0 = 4.0 * x[0] + x[1] - 1.0;
         let r1 = x[0] + 4.0 * x[1] + x[2] - 2.0;
         let r2 = x[1] + 4.0 * x[2] - 3.0;

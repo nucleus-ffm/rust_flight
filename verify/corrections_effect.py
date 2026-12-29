@@ -23,7 +23,7 @@ FLAGS = ["solid_propulsion_omega", "smooth_r_cm_ddot", "rail_exit_offset", "isa_
 def run(path, corrections=None):
     with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as fh:
         out = fh.name
-    cmd = ["./target/release/verify_rs", path, "auto", out]
+    cmd = ["./target/release/rust_flight", path, "auto", out]
     if corrections:
         cmd.append(f"--corrections={corrections}")
     subprocess.run(cmd, check=True, capture_output=True)

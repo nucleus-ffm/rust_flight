@@ -1,5 +1,5 @@
 //! Opt-in fixes for RocketPy behaviour the port otherwise reproduces on
-//! purpose (see KNOWN_ROCKETPY_BUGS.md; the numbers below refer to it).
+//! purpose (see docs/known-rocketpy-bugs.md; the numbers below refer to it).
 //!
 //! The default, [`Corrections::rocketpy`], keeps every flag off: results are
 //! bit-identical to RocketPy 1.13.0. [`Corrections::all`] switches every fix
@@ -118,13 +118,19 @@ impl Corrections {
             Some(Value::String(s)) => match s.as_str() {
                 "all" => Corrections::all(),
                 "none" | "rocketpy" => Corrections::rocketpy(),
-                other => panic!("unknown corrections preset {other:?} (use \"all\" or \"rocketpy\")"),
+                other => {
+                    panic!("unknown corrections preset {other:?} (use \"all\" or \"rocketpy\")")
+                }
             },
             Some(Value::Object(m)) => {
                 let mut c = Corrections::rocketpy();
                 for (k, v) in m {
-                    let flag = c.flag_mut(k).unwrap_or_else(|| panic!("unknown correction {k:?}; known: {FLAGS:?}"));
-                    *flag = v.as_bool().unwrap_or_else(|| panic!("correction {k:?} must be true or false"));
+                    let flag = c
+                        .flag_mut(k)
+                        .unwrap_or_else(|| panic!("unknown correction {k:?}; known: {FLAGS:?}"));
+                    *flag = v
+                        .as_bool()
+                        .unwrap_or_else(|| panic!("correction {k:?} must be true or false"));
                 }
                 c
             }

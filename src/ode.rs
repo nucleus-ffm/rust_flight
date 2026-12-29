@@ -132,7 +132,8 @@ pub fn gemv_t_row(a: &[Vec<f64>], x: &[f64], i: usize) -> f64 {
             // 4x4 kernel (C)
             let mut t = 0.0;
             for k in (0..nb).step_by(4) {
-                t += ((r[k] * x[k] + r[k + 1] * x[k + 1]) + r[k + 2] * x[k + 2]) + r[k + 3] * x[k + 3];
+                t += ((r[k] * x[k] + r[k + 1] * x[k + 1]) + r[k + 2] * x[k + 2])
+                    + r[k + 3] * x[k + 3];
             }
             y = 0.0 + t;
         } else if n & 2 != 0 && i < n4 + 2 {
@@ -240,9 +241,21 @@ impl RkSolver {
         atol: &[f64],
     ) -> RkSolver {
         let n = y0.len();
-        let rtol = if rtol < 100.0 * EPS { 100.0 * EPS } else { rtol };
-        let atol = if atol.len() == 1 { vec![atol[0]; n] } else { atol.to_vec() };
-        let direction = if t_bound != t0 { (t_bound - t0).signum() } else { 1.0 };
+        let rtol = if rtol < 100.0 * EPS {
+            100.0 * EPS
+        } else {
+            rtol
+        };
+        let atol = if atol.len() == 1 {
+            vec![atol[0]; n]
+        } else {
+            atol.to_vec()
+        };
+        let direction = if t_bound != t0 {
+            (t_bound - t0).signum()
+        } else {
+            1.0
+        };
         let n_ext = match method {
             Method::DOP853 => dop853::N_STAGES_EXTENDED,
             _ => method.n_stages() + 1,
@@ -289,16 +302,40 @@ impl RkSolver {
             return 0.0;
         }
         let order = self.method.error_estimator_order();
-        let scale: Vec<f64> = (0..self.n).map(|i| self.atol[i] + self.y[i].abs() * self.rtol).collect();
-        let d0 = rms_norm(&self.y.iter().zip(&scale).map(|(a, b)| a / b).collect::<Vec<_>>());
-        let d1 = rms_norm(&self.f.iter().zip(&scale).map(|(a, b)| a / b).collect::<Vec<_>>());
-        let mut h0 = if d0 < 1e-5 || d1 < 1e-5 { 1e-6 } else { 0.01 * d0 / d1 };
+        let scale: Vec<f64> = (0..self.n)
+            .map(|i| self.atol[i] + self.y[i].abs() * self.rtol)
+            .collect();
+        let d0 = rms_norm(
+            &self
+                .y
+                .iter()
+                .zip(&scale)
+                .map(|(a, b)| a / b)
+                .collect::<Vec<_>>(),
+        );
+        let d1 = rms_norm(
+            &self
+                .f
+                .iter()
+                .zip(&scale)
+                .map(|(a, b)| a / b)
+                .collect::<Vec<_>>(),
+        );
+        let mut h0 = if d0 < 1e-5 || d1 < 1e-5 {
+            1e-6
+        } else {
+            0.01 * d0 / d1
+        };
         h0 = h0.min(interval_length);
         let hd = h0 * self.direction;
         let y1: Vec<f64> = (0..self.n).map(|i| self.y[i] + hd * self.f[i]).collect();
         let t = self.t;
         let f1 = self.call(fun, t + h0 * self.direction, &y1);
-        let d2 = rms_norm(&(0..self.n).map(|i| (f1[i] - self.f[i]) / scale[i]).collect::<Vec<_>>()) / h0;
+        let d2 = rms_norm(
+            &(0..self.n)
+                .map(|i| (f1[i] - self.f[i]) / scale[i])
+                .collect::<Vec<_>>(),
+        ) / h0;
         let h1 = if d1 <= 1e-15 && d2 <= 1e-15 {
             (1e-6f64).max(h0 * 1e-3)
         } else {
@@ -342,7 +379,11 @@ impl RkSolver {
         let ns1 = self.method.n_stages() + 1;
         match self.method {
             Method::RK23 | Method::RK45 => {
-                let e: &[f64] = if self.method == Method::RK23 { &rk23::E } else { &rk45::E };
+                let e: &[f64] = if self.method == Method::RK23 {
+                    &rk23::E
+                } else {
+                    &rk45::E
+                };
                 let v: Vec<f64> = (0..n)
                     .map(|i| {
                         let mut acc = 0.0;
@@ -382,7 +423,11 @@ impl RkSolver {
     fn step_impl(&mut self, fun: &mut OdeFn) -> bool {
         let t = self.t;
         let max_step = self.max_step;
-        let next = if self.direction > 0.0 { t.next_up() } else { t.next_down() };
+        let next = if self.direction > 0.0 {
+            t.next_up()
+        } else {
+            t.next_down()
+        };
         let min_step = 10.0 * (next - t).abs();
         let mut h_abs = if self.h_abs > max_step {
             max_step
@@ -412,8 +457,9 @@ impl RkSolver {
             let (yn, fnew) = self.rk_step(fun, t, h);
             y_new = yn;
             f_new = fnew;
-            let scale: Vec<f64> =
-                (0..self.n).map(|i| self.atol[i] + self.y[i].abs().max(y_new[i].abs()) * self.rtol).collect();
+            let scale: Vec<f64> = (0..self.n)
+                .map(|i| self.atol[i] + self.y[i].abs().max(y_new[i].abs()) * self.rtol)
+                .collect();
             let error_norm = self.error_norm(h, &scale);
             if error_norm < 1.0 {
                 let mut factor = if error_norm == 0.0 {
@@ -441,7 +487,11 @@ impl RkSolver {
 
     /// `OdeSolver.step()`.
     pub fn step(&mut self, fun: &mut OdeFn) {
-        assert_eq!(self.status, Status::Running, "attempt to step a finished solver");
+        assert_eq!(
+            self.status,
+            Status::Running,
+            "attempt to step a finished solver"
+        );
         if self.n == 0 || self.t == self.t_bound {
             self.t_old = Some(self.t);
             self.t = self.t_bound;
@@ -463,7 +513,9 @@ impl RkSolver {
     pub fn dense_output(&mut self, fun: &mut OdeFn) -> DenseOutput {
         let t_old = self.t_old.expect("dense output requires a completed step");
         if self.n == 0 || self.t == t_old {
-            return DenseOutput::Constant { value: self.y.clone() };
+            return DenseOutput::Constant {
+                value: self.y.clone(),
+            };
         }
         let n = self.n;
         match self.method {
@@ -475,13 +527,22 @@ impl RkSolver {
                     for c in 0..ncol {
                         let mut acc = 0.0;
                         for j in 0..ns1 {
-                            let p = if self.method == Method::RK23 { rk23::P[j][c] } else { rk45::P[j][c] };
+                            let p = if self.method == Method::RK23 {
+                                rk23::P[j][c]
+                            } else {
+                                rk45::P[j][c]
+                            };
                             acc += self.k[j][i] * p;
                         }
                         q[i][c] = acc;
                     }
                 }
-                DenseOutput::Rk { t_old, h: self.t - t_old, y_old: self.y_old.clone(), q }
+                DenseOutput::Rk {
+                    t_old,
+                    h: self.t - t_old,
+                    y_old: self.y_old.clone(),
+                    q,
+                }
             }
             Method::DOP853 => {
                 let h = self.h_previous;
@@ -514,7 +575,12 @@ impl RkSolver {
                         fm[3 + r][i] = h * acc;
                     }
                 }
-                DenseOutput::Dop853 { t_old, h: self.t - t_old, y_old: self.y_old.clone(), f: fm }
+                DenseOutput::Dop853 {
+                    t_old,
+                    h: self.t - t_old,
+                    y_old: self.y_old.clone(),
+                    f: fm,
+                }
             }
             Method::LSODA => unreachable!(),
         }
@@ -522,9 +588,21 @@ impl RkSolver {
 }
 
 pub enum DenseOutput {
-    Constant { value: Vec<f64> },
-    Rk { t_old: f64, h: f64, y_old: Vec<f64>, q: Vec<Vec<f64>> },
-    Dop853 { t_old: f64, h: f64, y_old: Vec<f64>, f: Vec<Vec<f64>> },
+    Constant {
+        value: Vec<f64>,
+    },
+    Rk {
+        t_old: f64,
+        h: f64,
+        y_old: Vec<f64>,
+        q: Vec<Vec<f64>>,
+    },
+    Dop853 {
+        t_old: f64,
+        h: f64,
+        y_old: Vec<f64>,
+        f: Vec<Vec<f64>>,
+    },
 }
 
 impl DenseOutput {
@@ -582,7 +660,11 @@ impl DenseOutput {
                 // y = h * np.dot(Q, p) + y_old; Q is C-ordered (n x order),
                 // so np.dot is OpenBLAS dgemv_t (pairwise sums in its last
                 // rows, see gemv_t)
-                gemv_t(q, &p).iter().zip(y_old).map(|(s, y0)| h * s + y0).collect()
+                gemv_t(q, &p)
+                    .iter()
+                    .zip(y_old)
+                    .map(|(s, y0)| h * s + y0)
+                    .collect()
             }
             DenseOutput::Dop853 { t_old, h, y_old, f } => {
                 let x = (t - t_old) / h;
@@ -742,7 +824,16 @@ mod tests {
     fn dense_output_is_accurate() {
         let mut f = |_t: f64, y: &[f64]| vec![y[1], -y[0]];
         for m in [Method::RK45, Method::DOP853, Method::RK23] {
-            let mut s = RkSolver::new(&mut f, m, 0.0, &[0.0, 1.0], 10.0, f64::INFINITY, 1e-10, &[1e-12]);
+            let mut s = RkSolver::new(
+                &mut f,
+                m,
+                0.0,
+                &[0.0, 1.0],
+                10.0,
+                f64::INFINITY,
+                1e-10,
+                &[1e-12],
+            );
             s.step(&mut f);
             let d = s.dense_output(&mut f);
             let tm = 0.5 * (s.t + s.t_old.unwrap());

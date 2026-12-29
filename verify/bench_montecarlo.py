@@ -7,7 +7,7 @@ Both sides fly the Calisto of examples/montecarlo_calisto.toml with the same
 dispersions (RocketPy: Stochastic* classes; Rust: the TOML `montecarlo`
 section). The random samples differ, so only the run times and the spread of
 the results are comparable (each Rust run is bit-identical to RocketPy for its
-own sample, see VERIFICATION.md).
+own sample, see docs/verification.md).
 """
 
 import os
@@ -88,7 +88,7 @@ def main():
     for t in (1, workers):
         n = max(runs, 1000)
         wall, mean, std = rust_montecarlo(n, t)
-        rows.append(("rocketpy_rs montecarlo", t, n, wall, mean, std))
+        rows.append(("rust_flight montecarlo", t, n, wall, mean, std))
     print("| implementation | threads/workers | runs | wall time [s] | per run [ms] | apogee mean [m] | apogee std [m] |")
     print("|---|---|---|---|---|---|---|")
     for name, w, n, wall, mean, std in rows:

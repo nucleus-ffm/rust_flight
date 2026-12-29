@@ -37,7 +37,11 @@ impl Vector {
         )
     }
     pub fn cross_matrix(&self) -> Matrix {
-        Matrix::new([[0.0, -self.z, self.y], [self.z, 0.0, -self.x], [-self.y, self.x, 0.0]])
+        Matrix::new([
+            [0.0, -self.z, self.y],
+            [self.z, 0.0, -self.x],
+            [-self.y, self.x, 0.0],
+        ])
     }
     pub fn to_array(&self) -> [f64; 3] {
         [self.x, self.y, self.z]
@@ -111,7 +115,11 @@ impl Matrix {
     #[inline]
     pub fn transpose(&self) -> Matrix {
         let m = &self.m;
-        Matrix::new([[m[0][0], m[1][0], m[2][0]], [m[0][1], m[1][1], m[2][1]], [m[0][2], m[1][2], m[2][2]]])
+        Matrix::new([
+            [m[0][0], m[1][0], m[2][0]],
+            [m[0][1], m[1][1], m[2][1]],
+            [m[0][2], m[1][2], m[2][2]],
+        ])
     }
     #[inline]
     pub fn mul_vec(&self, v: &Vector) -> Vector {
@@ -204,9 +212,21 @@ impl Matrix {
         let q_xz = q_x * q_z;
         let q_yz = q_y * q_z;
         Matrix::new([
-            [1.0 - 2.0 * (q_y2 + q_z2), 2.0 * (q_xy - q_wz), 2.0 * (q_xz + q_wy)],
-            [2.0 * (q_xy + q_wz), 1.0 - 2.0 * (q_x2 + q_z2), 2.0 * (q_yz - q_wx)],
-            [2.0 * (q_xz - q_wy), 2.0 * (q_yz + q_wx), 1.0 - 2.0 * (q_x2 + q_y2)],
+            [
+                1.0 - 2.0 * (q_y2 + q_z2),
+                2.0 * (q_xy - q_wz),
+                2.0 * (q_xz + q_wy),
+            ],
+            [
+                2.0 * (q_xy + q_wz),
+                1.0 - 2.0 * (q_x2 + q_z2),
+                2.0 * (q_yz - q_wx),
+            ],
+            [
+                2.0 * (q_xz - q_wy),
+                2.0 * (q_yz + q_wx),
+                1.0 - 2.0 * (q_x2 + q_y2),
+            ],
         ])
     }
 }

@@ -40,7 +40,11 @@ impl C {
     /// A Python float.
     #[inline]
     pub const fn real(re: f64) -> Self {
-        C { re, im: 0.0, np: false }
+        C {
+            re,
+            im: 0.0,
+            np: false,
+        }
     }
     #[inline]
     pub fn is_real(self) -> bool {
@@ -74,15 +78,27 @@ impl C {
     /// `np.arccos(x)`: libm `acos` for real input, glibc `cacos` for complex
     /// (NumPy's complex ufuncs call the C library; checked bit for bit).
     pub fn acos(self) -> C {
-        if self.is_real() { C::real(self.re.acos()) } else { libm_c::cacos(self).as_np() }
+        if self.is_real() {
+            C::real(self.re.acos())
+        } else {
+            libm_c::cacos(self).as_np()
+        }
     }
     /// `np.sin(x)` (libm `sin` / glibc `csin`).
     pub fn sin(self) -> C {
-        if self.is_real() { C::real(self.re.sin()) } else { libm_c::csin(self).as_np() }
+        if self.is_real() {
+            C::real(self.re.sin())
+        } else {
+            libm_c::csin(self).as_np()
+        }
     }
     /// `np.sqrt(x)` (libm `sqrt` / glibc `csqrt`).
     pub fn sqrt(self) -> C {
-        if self.is_real() { C::real(self.re.sqrt()) } else { libm_c::csqrt(self).as_np() }
+        if self.is_real() {
+            C::real(self.re.sqrt())
+        } else {
+            libm_c::csqrt(self).as_np()
+        }
     }
     fn as_np(self) -> C {
         C::npc(self.re, self.im)
@@ -216,7 +232,11 @@ fn np_powi(a: C, n: i64) -> C {
                 }
                 p = mul(p, p);
             }
-            if n < 0 { np_quot(C::npc(1.0, 0.0), aa) } else { aa }
+            if n < 0 {
+                np_quot(C::npc(1.0, 0.0), aa)
+            } else {
+                aa
+            }
         }
     }
 }
@@ -236,7 +256,11 @@ fn c_powu(x: C, n: i64) -> C {
 }
 
 fn c_powi(x: C, n: i64) -> C {
-    if n > 0 { c_powu(x, n) } else { c_quot(C::new(1.0, 0.0), c_powu(x, -n)) }
+    if n > 0 {
+        c_powu(x, n)
+    } else {
+        c_quot(C::new(1.0, 0.0), c_powu(x, -n))
+    }
 }
 
 /// CPython `_Py_c_pow`.
@@ -305,7 +329,11 @@ impl Mul for C {
         } else {
             c_prod(self, o)
         };
-        C { re: r.re, im: r.im, np }
+        C {
+            re: r.re,
+            im: r.im,
+            np,
+        }
     }
 }
 impl Div for C {
@@ -325,7 +353,11 @@ impl Neg for C {
     type Output = C;
     #[inline]
     fn neg(self) -> C {
-        C { re: -self.re, im: -self.im, np: self.np }
+        C {
+            re: -self.re,
+            im: -self.im,
+            np: self.np,
+        }
     }
 }
 impl Add<f64> for C {

@@ -24,7 +24,7 @@ FLIGHT_KEYS = ["out_of_rail_velocity", "apogee", "apogee_time", "x_impact", "y_i
 
 def run_rust(scenario, solver):
     out = f"out/{os.path.basename(scenario)[:-5]}__{solver}.json"
-    subprocess.run(["./target/release/verify_rs", scenario, solver, out], check=True,
+    subprocess.run(["./target/release/rust_flight", scenario, solver, out], check=True,
                    capture_output=True)
     return json.load(open(out))
 

@@ -1,7 +1,7 @@
 //! Port of the numerical helpers in `rocketpy.tools` used by the simulation.
 
-use crate::pymath::PyPow;
 use crate::complex::C;
+use crate::pymath::PyPow;
 
 pub fn normalize_quaternions(q: [f64; 4]) -> (f64, f64, f64, f64) {
     let [q_w, q_x, q_y, q_z] = q;
@@ -28,7 +28,14 @@ pub fn euler313_to_quaternions(phi: f64, theta: f64, psi: f64) -> [f64; 4] {
 }
 
 /// Coefficients (a, b, c, d) of `a x^3 + b x^2 + c x + d`.
-pub fn calculate_cubic_hermite_coefficients(x0: f64, x1: f64, y0: f64, yp0: f64, y1: f64, yp1: f64) -> (f64, f64, f64, f64) {
+pub fn calculate_cubic_hermite_coefficients(
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    yp0: f64,
+    y1: f64,
+    yp1: f64,
+) -> (f64, f64, f64, f64) {
     let dx = x1 - x0;
     let d = y0;
     let c = yp0;
@@ -92,7 +99,11 @@ pub fn find_closest(seq: &[f64], value: f64) -> usize {
     }
     let smaller = seq[pivot - 1];
     let greater = seq[pivot];
-    if value - smaller <= greater - value { pivot - 1 } else { pivot }
+    if value - smaller <= greater - value {
+        pivot - 1
+    } else {
+        pivot
+    }
 }
 
 pub fn parallel_axis_theorem_from_com(com_inertia: f64, mass: f64, distance: f64) -> f64 {

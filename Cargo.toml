@@ -1,7 +1,12 @@
 [package]
-name = "rocketpy_rs"
+name = "rust_flight"
 version = "0.1.0"
 edition = "2024"
+description = "A fast, pure-Rust port of the RocketPy 6-DOF rocket flight simulator"
+readme = "README.md"
+license = "MIT"
+keywords = ["rocket", "simulation", "trajectory", "aerodynamics", "rocketry"]
+categories = ["science", "simulation"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

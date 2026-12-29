@@ -136,7 +136,11 @@ impl AirBrakes {
     /// `AirBrakes.deployment_level` setter.
     #[inline]
     pub fn set_deployment_level(&self, value: f64) {
-        let value = if (value < 0.0 || value > 1.0) && self.clamp { value.clamp(0.0, 1.0) } else { value };
+        let value = if (value < 0.0 || value > 1.0) && self.clamp {
+            value.clamp(0.0, 1.0)
+        } else {
+            value
+        };
         self.deployment_level.set(value);
     }
 
@@ -246,7 +250,14 @@ impl Controller {
     }
 
     /// `_Controller.__call__`.
-    pub fn call(&self, time: f64, state: &[f64], state_history: &[Vec<f64>], air_brakes: &[AirBrakes], env: &Environment) {
+    pub fn call(
+        &self,
+        time: f64,
+        state: &[f64],
+        state_history: &[Vec<f64>],
+        air_brakes: &[AirBrakes],
+        env: &Environment,
+    ) {
         let observed = self.observed_variables.borrow();
         let mut func = self.func.borrow_mut();
         let context = ControllerContext {
@@ -276,7 +287,10 @@ impl fmt::Debug for Controller {
         f.debug_struct("Controller")
             .field("name", &self.name)
             .field("sampling_rate", &self.sampling_rate)
-            .field("observed_variables", &self.observed_variables.borrow().len())
+            .field(
+                "observed_variables",
+                &self.observed_variables.borrow().len(),
+            )
             .finish()
     }
 }

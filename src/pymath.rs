@@ -58,7 +58,11 @@ fn min_gap(r: f64) -> f64 {
     let bits = r.abs().to_bits();
     let exp = bits >> 52;
     let ulp = f64::from_bits(exp.saturating_sub(52) << 52);
-    if bits & ((1u64 << 52) - 1) == 0 { ulp * 0.5 } else { ulp }
+    if bits & ((1u64 << 52) - 1) == 0 {
+        ulp * 0.5
+    } else {
+        ulp
+    }
 }
 
 #[inline(always)]
@@ -175,8 +179,14 @@ mod tests {
             // random sign, mantissa and exponent across (and beyond) the usable range
             let r = next();
             let x = f64::from_bits((r & 0x800f_ffff_ffff_ffff) | ((r >> 20) % 1100 + 500) << 52);
-            let x = if i % 7 == 0 { 1.0 + (x - x.trunc()) * 1e-3 } else { x };
-            for p in [2.0, 3.0, 0.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 16.0] {
+            let x = if i % 7 == 0 {
+                1.0 + (x - x.trunc()) * 1e-3
+            } else {
+                x
+            };
+            for p in [
+                2.0, 3.0, 0.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 16.0,
+            ] {
                 let got = x.pw(p);
                 let want = libm_pow(x, p);
                 assert!(
@@ -190,10 +200,29 @@ mod tests {
     #[test]
     fn fast_pow_matches_libm() {
         check(500_000, 0x9E37_79B9_7F4A_7C15);
-        for x in [0.0, -0.0, 1.0, -1.0, f64::MIN_POSITIVE, 5e-324, -5e-324, f64::MAX, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 1e-160, 1e154, 2.0, 0.25] {
+        for x in [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            f64::MIN_POSITIVE,
+            5e-324,
+            -5e-324,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            1e-160,
+            1e154,
+            2.0,
+            0.25,
+        ] {
             for p in [2.0, 3.0, 0.5, 1.0, 0.0, 4.0, 7.0, 12.0] {
                 let (got, want) = (x.pw(p), libm_pow(x, p));
-                assert!(got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan()), "pow({x:e}, {p})");
+                assert!(
+                    got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan()),
+                    "pow({x:e}, {p})"
+                );
             }
         }
     }

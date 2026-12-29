@@ -1,8 +1,8 @@
 //! Monte Carlo: deterministic sampling, thread-count independence.
 
-use rocketpy_rs::montecarlo::{run, sample_scenario, stats, McConfig};
-use rocketpy_rs::ode::Method;
-use rocketpy_rs::scenario;
+use rust_flight::montecarlo::{McConfig, run, sample_scenario, stats};
+use rust_flight::ode::Method;
+use rust_flight::scenario;
 
 #[test]
 fn sampling_is_deterministic_and_thread_independent() {
@@ -26,8 +26,15 @@ fn sampling_is_deterministic_and_thread_independent() {
     // a sampled run is exactly the flight of its sampled scenario
     let (spec, _) = sample_scenario(&base, &cfg, 2);
     let sc = scenario::from_value(spec);
-    let f = rocketpy_rs::flight::Flight::new(&sc.rocket, &sc.env, scenario::flight_config(&sc.flight_spec, Method::RK23));
-    assert_eq!(f.apogee.to_bits(), one[2].outputs.as_ref().unwrap()[0].to_bits());
+    let f = rust_flight::flight::Flight::new(
+        &sc.rocket,
+        &sc.env,
+        scenario::flight_config(&sc.flight_spec, Method::RK23),
+    );
+    assert_eq!(
+        f.apogee.to_bits(),
+        one[2].outputs.as_ref().unwrap()[0].to_bits()
+    );
 }
 
 #[test]

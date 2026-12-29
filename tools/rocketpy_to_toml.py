@@ -1,8 +1,8 @@
-"""Convert a RocketPy simulation script into a rocketpy_rs scenario (TOML).
+"""Convert a RocketPy simulation script into a rust_flight scenario (TOML).
 
 Usage:
     python tools/rocketpy_to_toml.py SCRIPT.py [-o OUT.toml] [--flight N]
-                                     [--reference REF.json] [--solver NAME]
+                                     [--reference REF.json]
 
 The script is executed unchanged (in its own directory, with plotting
 disabled). While it runs, the arguments of every RocketPy constructor and
@@ -22,7 +22,7 @@ Not convertible (the script is rejected with a message): controllers, air
 brakes and sensors (their behaviour is Python code), parachute triggers written
 as Python functions, parachute noise, fin airfoils other than tables,
 drag/atmosphere/gravity given as Python functions, weather data files, motor
-or tank types and options that rocketpy_rs does not support.
+or tank types and options that rust_flight does not support.
 
 --reference REF.json additionally dumps the results of the script's own
 Flight in the format of verify/run_rocketpy.py (for verify/compare.py); run
@@ -610,7 +610,7 @@ def main():
         sys.exit(f"error: cannot convert {script}: {e}")
 
     out = args.output or os.path.splitext(script)[0] + ".toml"
-    header = (f"rocketpy_rs scenario converted from {os.path.basename(script)} "
+    header = (f"rust_flight scenario converted from {os.path.basename(script)} "
               f"(Flight {args.flight if args.flight >= 0 else len(FLIGHTS) + args.flight} of {len(FLIGHTS)})\n"
               f"by tools/rocketpy_to_toml.py, RocketPy {importlib.metadata.version('rocketpy')}")
     with open(out, "w") as fh:

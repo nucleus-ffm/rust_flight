@@ -76,7 +76,9 @@ impl McConfig {
     pub fn from_value(v: &Value) -> McConfig {
         let num = |x: &Value, k: &str| x.get(k).and_then(Value::as_f64);
         let pair = |x: &Value, k: &str| {
-            x.get(k).and_then(Value::as_array).map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap()))
+            x.get(k)
+                .and_then(Value::as_array)
+                .map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap()))
         };
         let vary = v
             .get("vary")
@@ -129,7 +131,9 @@ impl Rng {
             z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
             z ^ (z >> 31)
         };
-        Rng { s: [next(), next(), next(), next()] }
+        Rng {
+            s: [next(), next(), next(), next()],
+        }
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -161,14 +165,25 @@ fn path_mut<'a>(root: &'a mut Value, path: &str) -> &'a mut Value {
     let mut cur = root;
     for seg in path.split('.') {
         let (key, idx) = match seg.find('[') {
-            Some(b) => (&seg[..b], Some(seg[b + 1..seg.len() - 1].parse::<usize>().expect("bad [index] in path"))),
+            Some(b) => (
+                &seg[..b],
+                Some(
+                    seg[b + 1..seg.len() - 1]
+                        .parse::<usize>()
+                        .expect("bad [index] in path"),
+                ),
+            ),
             None => (seg, None),
         };
         if !key.is_empty() {
-            cur = cur.get_mut(key).unwrap_or_else(|| panic!("montecarlo: path {path}: no '{key}'"));
+            cur = cur
+                .get_mut(key)
+                .unwrap_or_else(|| panic!("montecarlo: path {path}: no '{key}'"));
         }
         if let Some(i) = idx {
-            cur = cur.get_mut(i).unwrap_or_else(|| panic!("montecarlo: path {path}: no item {i}"));
+            cur = cur
+                .get_mut(i)
+                .unwrap_or_else(|| panic!("montecarlo: path {path}: no item {i}"));
         }
     }
     cur
@@ -179,15 +194,21 @@ fn scale_value(v: &mut Value, k: f64, path: &str) {
         Value::Number(n) => *v = Value::from(n.as_f64().unwrap() * k),
         Value::Array(rows) => {
             for r in rows {
-                let y = r[1].as_f64().unwrap_or_else(|| panic!("montecarlo: {path}: expected [[x, y], ...]"));
+                let y = r[1]
+                    .as_f64()
+                    .unwrap_or_else(|| panic!("montecarlo: {path}: expected [[x, y], ...]"));
                 r[1] = Value::from(y * k);
             }
         }
-        Value::Object(m) if m.contains_key("points") => scale_value(m.get_mut("points").unwrap(), k, path),
+        Value::Object(m) if m.contains_key("points") => {
+            scale_value(m.get_mut("points").unwrap(), k, path)
+        }
         // a data file: load it into an equivalent table first (CSV drag
         // curves: linear / constant, like the file input; CSV/.eng thrust
         // curves: points with the motor's interpolation)
-        Value::String(file) if file.to_lowercase().ends_with(".csv") || file.to_lowercase().ends_with(".eng") => {
+        Value::String(file)
+            if file.to_lowercase().ends_with(".csv") || file.to_lowercase().ends_with(".eng") =>
+        {
             let pts = if file.to_lowercase().ends_with(".csv") {
                 crate::function::load_csv_points(file)
             } else {
@@ -230,17 +251,23 @@ pub fn sample_scenario(base: &Value, cfg: &McConfig, run: usize) -> (Value, Vec<
             Dist::ScaleUniform { low, high } => low + (high - low) * rng.uniform(),
         };
         match var.dist {
-            Dist::ScaleNormal { .. } | Dist::ScaleUniform { .. } => scale_value(target, value, &var.path),
+            Dist::ScaleNormal { .. } | Dist::ScaleUniform { .. } => {
+                scale_value(target, value, &var.path)
+            }
             _ => *target = Value::from(value),
         }
         drawn.push(value);
     }
-    v["name"] = Value::from(format!("{}_mc{run}", base["name"].as_str().unwrap_or("scenario")));
+    v["name"] = Value::from(format!(
+        "{}_mc{run}",
+        base["name"].as_str().unwrap_or("scenario")
+    ));
     (v, drawn)
 }
 
 fn target_number(v: &Value, path: &str) -> f64 {
-    v.as_f64().unwrap_or_else(|| panic!("montecarlo: {path} is not a number ({v})"))
+    v.as_f64()
+        .unwrap_or_else(|| panic!("montecarlo: {path} is not a number ({v})"))
 }
 
 // ---------------------------------------------------------------- runs
@@ -273,16 +300,30 @@ pub const OUTPUTS: [&str; 14] = [
     "out_of_rail_stability_margin",
 ];
 
-fn fly(spec: Value, solver: Option<Method>, corrections: Option<&Value>) -> (Vec<f64>, Vec<(f64, String)>) {
+fn fly(
+    spec: Value,
+    solver: Option<Method>,
+    corrections: Option<&Value>,
+) -> (Vec<f64>, Vec<(f64, String)>) {
     let mut spec = spec;
     if let Some(c) = corrections {
         spec["corrections"] = c.clone();
     }
     let sc = scenario::from_value(spec);
     let solver = solver.unwrap_or_else(|| {
-        Method::parse(sc.flight_spec.get("ode_solver").and_then(Value::as_str).unwrap_or("LSODA")).unwrap()
+        Method::parse(
+            sc.flight_spec
+                .get("ode_solver")
+                .and_then(Value::as_str)
+                .unwrap_or("LSODA"),
+        )
+        .unwrap()
     });
-    let flight = Flight::new(&sc.rocket, &sc.env, scenario::flight_config(&sc.flight_spec, solver));
+    let flight = Flight::new(
+        &sc.rocket,
+        &sc.env,
+        scenario::flight_config(&sc.flight_spec, solver),
+    );
     let sm = flight.stability_margin();
     let out = vec![
         flight.apogee,
@@ -300,16 +341,28 @@ fn fly(spec: Value, solver: Option<Method>, corrections: Option<&Value>) -> (Vec
         flight.max_mach_number(),
         sm.get(flight.out_of_rail_time),
     ];
-    let events = flight.parachute_events.iter().map(|(t, p)| (*t, sc.rocket.parachutes[*p].name.clone())).collect();
+    let events = flight
+        .parachute_events
+        .iter()
+        .map(|(t, p)| (*t, sc.rocket.parachutes[*p].name.clone()))
+        .collect();
     (out, events)
 }
 
 /// Run the Monte Carlo analysis on `threads` threads (0 = all cores).
 /// `solver`: override the scenario's `flight.ode_solver`; `corrections`:
 /// override its `corrections` entry (see [`crate::corrections`]).
-pub fn run(base: &Value, cfg: &McConfig, threads: usize, solver: Option<Method>, corrections: Option<&Value>) -> Vec<RunResult> {
+pub fn run(
+    base: &Value,
+    cfg: &McConfig,
+    threads: usize,
+    solver: Option<Method>,
+    corrections: Option<&Value>,
+) -> Vec<RunResult> {
     let threads = if threads == 0 {
-        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
     } else {
         threads
     }
@@ -344,7 +397,12 @@ pub fn run(base: &Value, cfg: &McConfig, threads: usize, solver: Option<Method>,
                                 (sample_scenario(base, cfg, i).1, Err(msg), vec![])
                             }
                         };
-                        mine.push(RunResult { run: i, inputs, outputs, events });
+                        mine.push(RunResult {
+                            run: i,
+                            inputs,
+                            outputs,
+                            events,
+                        });
                     }
                     mine
                 })
@@ -367,7 +425,11 @@ pub fn stats(values: &[f64]) -> [f64; 7] {
         return [f64::NAN; 7];
     }
     let mean = values.iter().sum::<f64>() / n as f64;
-    let var = if n > 1 { values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1) as f64 } else { 0.0 };
+    let var = if n > 1 {
+        values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1) as f64
+    } else {
+        0.0
+    };
     let mut s = values.to_vec();
     s.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let q = |p: f64| {

@@ -55,7 +55,7 @@ def main():
         if conv.returncode != 0:
             rows.append((rel, patched, "conversion failed: " + conv.stderr.strip().splitlines()[-1], "", "", "", ""))
             continue
-        subprocess.run([os.path.join(ROOT, "target/release/verify_rs"), toml, "auto", rs], check=True,
+        subprocess.run([os.path.join(ROOT, "target/release/rust_flight"), toml, "auto", rs], check=True,
                        capture_output=True, cwd=ROOT)
         cmp = subprocess.run([PY, os.path.join(ROOT, "verify/compare.py"), ref, rs], capture_output=True, text=True,
                              cwd=ROOT).stdout

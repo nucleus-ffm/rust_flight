@@ -1,14 +1,21 @@
 //! Port of `rocketpy.Environment` (standard and custom atmospheres).
 
-use crate::pymath::PyPow;
 use crate::corrections::Corrections;
-use crate::function::{linspace, Extrap, Function, Interp};
+use crate::function::{Extrap, Function, Interp, linspace};
+use crate::pymath::PyPow;
 use std::f64::consts::PI;
 
 const GEOPOTENTIAL_HEIGHT: [f64; 9] = [-2e3, 0.0, 11e3, 20e3, 32e3, 47e3, 51e3, 71e3, 80e3];
-const TEMPERATURE: [f64; 9] = [301.15, 288.15, 216.65, 216.65, 228.65, 270.65, 270.65, 214.65, 196.65];
-const BETA: [f64; 9] = [-6.5e-3, -6.5e-3, 0.0, 1e-3, 2.8e-3, 0.0, -2.8e-3, -2e-3, 0.0];
-const PRESSURE: [f64; 9] = [1.27774e5, 1.01325e5, 2.26320e4, 5.47487e3, 8.680164e2, 1.10906e2, 6.69384e1, 3.95639e0, 8.86272e-2];
+const TEMPERATURE: [f64; 9] = [
+    301.15, 288.15, 216.65, 216.65, 228.65, 270.65, 270.65, 214.65, 196.65,
+];
+const BETA: [f64; 9] = [
+    -6.5e-3, -6.5e-3, 0.0, 1e-3, 2.8e-3, 0.0, -2.8e-3, -2e-3, 0.0,
+];
+const PRESSURE: [f64; 9] = [
+    1.27774e5, 1.01325e5, 2.26320e4, 5.47487e3, 8.680164e2, 1.10906e2, 6.69384e1, 3.95639e0,
+    8.86272e-2,
+];
 
 /// Source for a profile given as a function of height.
 #[derive(Clone, Debug)]
@@ -126,7 +133,8 @@ pub fn geopotential_height_to_geometric_height(h: f64, radius: f64) -> f64 {
 pub fn calculate_earth_radius(lat: f64, semi_major_axis: f64, flattening: f64) -> f64 {
     let semi_minor_axis = semi_major_axis * (1.0 - flattening);
     let lat = lat * PI / 180.0;
-    (((lat.cos() * semi_major_axis.pw(2.0)).pw(2.0) + (lat.sin() * semi_minor_axis.pw(2.0)).pw(2.0))
+    (((lat.cos() * semi_major_axis.pw(2.0)).pw(2.0)
+        + (lat.sin() * semi_minor_axis.pw(2.0)).pw(2.0))
         / ((lat.cos() * semi_major_axis).pw(2.0) + (lat.sin() * semi_minor_axis).pw(2.0)))
     .sqrt()
 }
@@ -177,11 +185,21 @@ impl Environment {
             .iter()
             .map(|&h| isa_pressure_function(h, placeholder_radius, standard_g, air_gas_constant))
             .collect();
-        let pressure_isa = Function::from_sorted(altitudes, pressures, Some(Interp::Spline), Some(Extrap::Natural));
+        let pressure_isa = Function::from_sorted(
+            altitudes,
+            pressures,
+            Some(Interp::Spline),
+            Some(Extrap::Natural),
+        );
         let t_points: Vec<(f64, f64)> = GEOPOTENTIAL_HEIGHT
             .iter()
             .zip(TEMPERATURE.iter())
-            .map(|(&h, &t)| (geopotential_height_to_geometric_height(h, placeholder_radius), t))
+            .map(|(&h, &t)| {
+                (
+                    geopotential_height_to_geometric_height(h, placeholder_radius),
+                    t,
+                )
+            })
             .collect();
         let temperature_isa = Function::from_points(&t_points, Some(Interp::Linear), None);
         let barometric_isa = pressure_isa.inverse_function();
@@ -226,7 +244,13 @@ impl Environment {
             Gravity::Constant(g) => Function::constant(*g),
             Gravity::Points(p) => Function::from_points(p, None, None),
         }
-        .set_discrete(0.0, env.max_expected_height, 100, Interp::Spline, Extrap::Constant);
+        .set_discrete(
+            0.0,
+            env.max_expected_height,
+            100,
+            Interp::Spline,
+            Extrap::Constant,
+        );
 
         if let Atmosphere::Custom { .. } = cfg.atmosphere {
             env.set_atmosphere(&cfg.atmosphere);
@@ -247,8 +271,17 @@ impl Environment {
     pub fn set_atmosphere(&mut self, atm: &Atmosphere) {
         match atm {
             Atmosphere::Standard => self.set_standard_atmosphere(),
-            Atmosphere::Custom { pressure, temperature, wind_u, wind_v } => {
-                let mut max_h = if self.max_expected_height != 0.0 { self.max_expected_height } else { 1000.0 };
+            Atmosphere::Custom {
+                pressure,
+                temperature,
+                wind_u,
+                wind_v,
+            } => {
+                let mut max_h = if self.max_expected_height != 0.0 {
+                    self.max_expected_height
+                } else {
+                    1000.0
+                };
                 match pressure {
                     None => {
                         self.pressure = self.pressure_isa.clone();
@@ -294,7 +327,11 @@ impl Environment {
         // mu = (B * T ** 1.5) / (T + S)
         let b = 1.458e-6;
         let s = 110.4;
-        self.dynamic_viscosity = self.temperature.pows(1.5).rmuls(b).div(&self.temperature.adds(s));
+        self.dynamic_viscosity = self
+            .temperature
+            .pows(1.5)
+            .rmuls(b)
+            .div(&self.temperature.adds(s));
     }
 }
 
@@ -307,8 +344,9 @@ pub fn somigliana(latitude: f64, height: f64) -> f64 {
     let k_somgl = 1.931852652458e-3;
     let first_ecc_sqrd = 6.694379990141e-3;
     let sin_lat_sqrd = (latitude * PI / 180.0).sin().pw(2.0);
-    let gravity_somgl = g_e * ((1.0 + k_somgl * sin_lat_sqrd) / (1.0 - first_ecc_sqrd * sin_lat_sqrd).sqrt());
-    let height_correction =
-        1.0 - height * 2.0 / a * (1.0 + f + m_rot - 2.0 * f * sin_lat_sqrd) + 3.0 * height.pw(2.0) / a.pw(2.0);
+    let gravity_somgl =
+        g_e * ((1.0 + k_somgl * sin_lat_sqrd) / (1.0 - first_ecc_sqrd * sin_lat_sqrd).sqrt());
+    let height_correction = 1.0 - height * 2.0 / a * (1.0 + f + m_rot - 2.0 * f * sin_lat_sqrd)
+        + 3.0 * height.pw(2.0) / a.pw(2.0);
     height_correction * gravity_somgl
 }

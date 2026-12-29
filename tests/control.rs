@@ -3,17 +3,18 @@
 //! Reference values: `verify/run_rocketpy.py` with
 //! `OPENBLAS_CORETYPE=Prescott`.
 
-use rocketpy_rs::aero::{AeroSurface, GenericCoefficients, SurfaceConfig};
-use rocketpy_rs::control::{AirBrakes, Coeff2, Coeff7, Controller};
-use rocketpy_rs::flight::Flight;
-use rocketpy_rs::ode::Method;
-use rocketpy_rs::scenario;
+use rust_flight::aero::{AeroSurface, GenericCoefficients, SurfaceConfig};
+use rust_flight::control::{AirBrakes, Coeff2, Coeff7, Controller};
+use rust_flight::flight::Flight;
+use rust_flight::ode::Method;
+use rust_flight::scenario;
 use serde_json::Value;
 use std::rc::Rc;
 
 fn reference(name: &str) -> Value {
     let path = format!("reference/nofma/{name}__LSODA.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))).unwrap()
+    serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}")))
+        .unwrap()
 }
 
 #[test]
@@ -26,8 +27,19 @@ fn airbrakes_sampled_controller_matches_rocketpy() {
     );
     let ref_doc = reference("calisto_airbrakes_sampled");
     let fr = &ref_doc["flight"];
-    assert_eq!(flight.solution.len(), fr["solution"].as_array().unwrap().len(), "steps");
-    for key in ["apogee", "apogee_time", "x_impact", "y_impact", "t_final", "max_acceleration"] {
+    assert_eq!(
+        flight.solution.len(),
+        fr["solution"].as_array().unwrap().len(),
+        "steps"
+    );
+    for key in [
+        "apogee",
+        "apogee_time",
+        "x_impact",
+        "y_impact",
+        "t_final",
+        "max_acceleration",
+    ] {
         let got = match key {
             "apogee" => flight.apogee,
             "apogee_time" => flight.apogee_time,
@@ -43,7 +55,9 @@ fn airbrakes_sampled_controller_matches_rocketpy() {
     // Every controller call (time, deployment level), bit for bit.
     let controllers = spec.rocket.controllers.borrow();
     let observed = controllers[0].observed_variables();
-    let want = fr["controllers"][0]["observed_variables"].as_array().unwrap();
+    let want = fr["controllers"][0]["observed_variables"]
+        .as_array()
+        .unwrap();
     assert_eq!(observed.len(), want.len(), "controller calls");
     for (i, (row, w)) in observed.iter().zip(want).enumerate() {
         for (j, x) in row.iter().enumerate() {
@@ -66,7 +80,11 @@ fn generic_surfaces_match_rocketpy() {
     );
     let ref_doc = reference("generic_surfaces");
     let fr = &ref_doc["flight"];
-    assert_eq!(flight.solution.len(), fr["solution"].as_array().unwrap().len(), "steps");
+    assert_eq!(
+        flight.solution.len(),
+        fr["solution"].as_array().unwrap().len(),
+        "steps"
+    );
     for key in ["apogee", "apogee_time", "x_impact", "y_impact", "t_final"] {
         let got = match key {
             "apogee" => flight.apogee,
@@ -84,13 +102,20 @@ fn generic_surfaces_match_rocketpy() {
     let base = reference("calisto_generic_isa");
     assert_eq!(
         spec.rocket.cp_position.get(0.7).to_bits(),
-        base["rocket"]["cp_position"][14].as_f64().unwrap().to_bits()
+        base["rocket"]["cp_position"][14]
+            .as_f64()
+            .unwrap()
+            .to_bits()
     );
 }
 
 #[test]
 fn other_airbrake_scenarios_match_rocketpy() {
-    for name in ["calisto_airbrakes_solid_propulsion", "calisto_airbrakes_two", "calisto_airbrakes_nodes"] {
+    for name in [
+        "calisto_airbrakes_solid_propulsion",
+        "calisto_airbrakes_two",
+        "calisto_airbrakes_nodes",
+    ] {
         let spec = scenario::from_value(scenario::parse(&format!("scenarios/{name}.json")));
         let flight = Flight::new(
             &spec.rocket,
@@ -99,21 +124,36 @@ fn other_airbrake_scenarios_match_rocketpy() {
         );
         let ref_doc = reference(name);
         let fr = &ref_doc["flight"];
-        assert_eq!(flight.solution.len(), fr["solution"].as_array().unwrap().len(), "{name}: steps");
+        assert_eq!(
+            flight.solution.len(),
+            fr["solution"].as_array().unwrap().len(),
+            "{name}: steps"
+        );
         assert_eq!(
             flight.apogee.to_bits(),
             fr["apogee"].as_f64().unwrap().to_bits(),
             "{name}: apogee"
         );
         let controllers = spec.rocket.controllers.borrow();
-        assert_eq!(controllers.len(), fr["controllers"].as_array().unwrap().len(), "{name}: controllers");
-        for (c, want) in controllers.iter().zip(fr["controllers"].as_array().unwrap()) {
+        assert_eq!(
+            controllers.len(),
+            fr["controllers"].as_array().unwrap().len(),
+            "{name}: controllers"
+        );
+        for (c, want) in controllers
+            .iter()
+            .zip(fr["controllers"].as_array().unwrap())
+        {
             let obs = c.observed_variables();
             let w = want["observed_variables"].as_array().unwrap();
             assert_eq!(obs.len(), w.len(), "{name}: controller '{}' calls", c.name);
             for (i, (row, wrow)) in obs.iter().zip(w).enumerate() {
                 for (j, x) in row.iter().enumerate() {
-                    assert_eq!(x.to_bits(), wrow[j].as_f64().unwrap().to_bits(), "{name}: call[{i}][{j}]");
+                    assert_eq!(
+                        x.to_bits(),
+                        wrow[j].as_f64().unwrap().to_bits(),
+                        "{name}: call[{i}][{j}]"
+                    );
                 }
             }
         }
@@ -148,7 +188,11 @@ fn generic_surface_rust_callable_coefficients() {
 fn airbrakes_without_area_fall_back_to_rocket_area() {
     let mut sc = scenario::from_value(scenario::parse("scenarios/calisto_generic_isa.json"));
     let base_apogee = {
-        let f = Flight::new(&sc.rocket, &sc.env, scenario::flight_config(&sc.flight_spec, Method::RK45));
+        let f = Flight::new(
+            &sc.rocket,
+            &sc.env,
+            scenario::flight_config(&sc.flight_spec, Method::RK45),
+        );
         f.apogee
     };
     // Public field: pushing an AirBrakes with no area must not panic; the
@@ -157,8 +201,15 @@ fn airbrakes_without_area_fall_back_to_rocket_area() {
     assert_eq!(brakes.reference_area(), None);
     assert_eq!(brakes.reference_area_or(sc.rocket.area), sc.rocket.area);
     sc.rocket.air_brakes.push(brakes);
-    let flight = Flight::new(&sc.rocket, &sc.env, scenario::flight_config(&sc.flight_spec, Method::RK45));
-    assert!(flight.apogee < base_apogee, "deployed brakes must change the flight");
+    let flight = Flight::new(
+        &sc.rocket,
+        &sc.env,
+        scenario::flight_config(&sc.flight_spec, Method::RK45),
+    );
+    assert!(
+        flight.apogee < base_apogee,
+        "deployed brakes must change the flight"
+    );
 }
 
 #[test]
@@ -181,7 +232,11 @@ fn airbrakes_api_clamps_and_resets() {
 fn rust_controller_closure_changes_the_flight() {
     let mut sc = scenario::from_value(scenario::parse("scenarios/calisto_generic_isa.json"));
     let base_apogee = {
-        let f = Flight::new(&sc.rocket, &sc.env, scenario::flight_config(&sc.flight_spec, Method::RK45));
+        let f = Flight::new(
+            &sc.rocket,
+            &sc.env,
+            scenario::flight_config(&sc.flight_spec, Method::RK45),
+        );
         f.apogee
     };
     let brakes = AirBrakes::new(
@@ -198,9 +253,20 @@ fn rust_controller_closure_changes_the_flight() {
         Some(vec![ctx.time, level])
     });
     sc.rocket.add_air_brakes(brakes, controller);
-    let flight = Flight::new(&sc.rocket, &sc.env, scenario::flight_config(&sc.flight_spec, Method::RK45));
-    assert_eq!(sc.rocket.air_brakes[0].reference_area(), Some(sc.rocket.area));
-    assert!(flight.apogee < base_apogee - 100.0, "apogee {} vs base {base_apogee}", flight.apogee);
+    let flight = Flight::new(
+        &sc.rocket,
+        &sc.env,
+        scenario::flight_config(&sc.flight_spec, Method::RK45),
+    );
+    assert_eq!(
+        sc.rocket.air_brakes[0].reference_area(),
+        Some(sc.rocket.area)
+    );
+    assert!(
+        flight.apogee < base_apogee - 100.0,
+        "apogee {} vs base {base_apogee}",
+        flight.apogee
+    );
     let calls = sc.rocket.controllers.borrow()[0].observed_variables();
     assert!(calls.len() > 100, "{} controller calls", calls.len());
     // observed_variables is full of [time, level] rows

@@ -469,7 +469,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rocketpy_rs"
+name = "rust_flight"
 version = "0.1.0"
 dependencies = [
  "pprof",

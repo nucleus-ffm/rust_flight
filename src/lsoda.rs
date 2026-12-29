@@ -181,7 +181,9 @@ enum Corrector {
     Retry,
 }
 
-const SM1: [f64; 12] = [0.5, 0.575, 0.55, 0.45, 0.35, 0.25, 0.20, 0.15, 0.10, 0.075, 0.050, 0.025];
+const SM1: [f64; 12] = [
+    0.5, 0.575, 0.55, 0.45, 0.35, 0.25, 0.20, 0.15, 0.10, 0.075, 0.050, 0.025,
+];
 
 /// The integrator state (`lsoda_common_struct_t` + work arrays).
 pub struct Lsoda {
@@ -204,7 +206,17 @@ impl Lsoda {
         clippy::too_many_arguments,
         reason = "mirrors the scipy `ode.set_integrator('lsoda', ...)` + `rwork[0]` (tcrit) signature argument for argument; a parameter struct would obscure the 1:1 mapping"
     )]
-    pub fn new(n: usize, y0: &[f64], rtol: &[f64], atol: &[f64], max_step: f64, min_step: f64, first_step: f64, has_jac: bool, tcrit: f64) -> Lsoda {
+    pub fn new(
+        n: usize,
+        y0: &[f64],
+        rtol: &[f64],
+        atol: &[f64],
+        max_step: f64,
+        min_step: f64,
+        first_step: f64,
+        has_jac: bool,
+        tcrit: f64,
+    ) -> Lsoda {
         let (max_order_ns, max_order_s) = (12usize, 5usize);
         let jt = if has_jac { 1 } else { 2 };
         let lrn = 20 + (max_order_ns + 4) * n;
@@ -228,7 +240,11 @@ impl Lsoda {
             (false, true) => 3,
             (false, false) => 4,
         };
-        let s = Common { elco: vec![0.0; 156], tesco: vec![0.0; 36], ..Default::default() };
+        let s = Common {
+            elco: vec![0.0; 156],
+            tesco: vec![0.0; 36],
+            ..Default::default()
+        };
         Lsoda {
             s,
             rwork,
@@ -246,8 +262,16 @@ impl Lsoda {
     fn ewset(&mut self) {
         let (n, lyh, lewt) = (self.s.n, self.s.lyh, self.s.lewt);
         for i in 0..n {
-            let rt = if self.itol >= 3 { self.rtol[i] } else { self.rtol[0] };
-            let at = if self.itol == 2 || self.itol == 4 { self.atol[i] } else { self.atol[0] };
+            let rt = if self.itol >= 3 {
+                self.rtol[i]
+            } else {
+                self.rtol[0]
+            };
+            let at = if self.itol == 2 || self.itol == 4 {
+                self.atol[i]
+            } else {
+                self.atol[0]
+            };
             self.rwork[lewt + i] = rt * self.rwork[lyh + i].abs() + at;
         }
     }
@@ -259,7 +283,15 @@ impl Lsoda {
 
     /// One call of `lsoda(...)` with `itask` (1, 2 or 5) and `istate`
     /// (1 first call, 2 continuation). Returns (t, istate).
-    pub fn call(&mut self, f: &mut RhsFn, jac: Option<&mut JacFn>, t_in: f64, tout: f64, itask: i32, istate: i32) -> (f64, i32) {
+    pub fn call(
+        &mut self,
+        f: &mut RhsFn,
+        jac: Option<&mut JacFn>,
+        t_in: f64,
+        tout: f64,
+        itask: i32,
+        istate: i32,
+    ) -> (f64, i32) {
         let mut jac = jac;
         let mut t = t_in;
         let mut istate = istate;
@@ -374,7 +406,10 @@ impl Lsoda {
             if h0 == 0.0 {
                 let tdist = (tout - t).abs();
                 let w0 = t.abs().max(tout.abs());
-                assert!(tdist >= 2.0 * self.s.uround * w0, "LSODA: tout too close to t");
+                assert!(
+                    tdist >= 2.0 * self.s.uround * w0,
+                    "LSODA: tout too close to t"
+                );
                 let mut tol = self.rtol[0];
                 if self.itol > 2 {
                     for i in 0..n {
@@ -394,7 +429,11 @@ impl Lsoda {
                 }
                 tol = tol.max(100.0 * self.s.uround);
                 tol = tol.min(0.001);
-                let mut sum = vmnorm(n, &self.rwork[lf0..lf0 + n], &self.rwork[self.s.lewt..self.s.lewt + n]);
+                let mut sum = vmnorm(
+                    n,
+                    &self.rwork[lf0..lf0 + n],
+                    &self.rwork[self.s.lewt..self.s.lewt + n],
+                );
                 sum = 1.0 / (tol * w0 * w0) + (tol * sum * sum);
                 h0 = 1.0 / sum.sqrt();
                 h0 = h0.min(tdist);
@@ -410,7 +449,10 @@ impl Lsoda {
             }
             initial_jump = false;
         } else {
-            assert!(self.s.init != 0, "LSODA continuation call before initialization");
+            assert!(
+                self.s.init != 0,
+                "LSODA continuation call before initialization"
+            );
             // block d (istate = 2)
             self.s.nslast = self.s.nst;
             match itask {
@@ -424,7 +466,10 @@ impl Lsoda {
                 2 => {}
                 5 => {
                     tcrit = self.rwork[0];
-                    assert!((self.s.tn - tcrit) * self.s.h <= 0.0, "LSODA: tcrit behind tn");
+                    assert!(
+                        (self.s.tn - tcrit) * self.s.h <= 0.0,
+                        "LSODA: tcrit behind tn"
+                    );
                     let hmx = self.s.tn.abs() + self.s.h.abs();
                     ihit = (self.s.tn - tcrit).abs() <= 100.0 * self.s.uround * hmx;
                     if ihit {
@@ -473,7 +518,8 @@ impl Lsoda {
             }
             initial_jump = true;
             let (lyh, lewt) = (self.s.lyh, self.s.lewt);
-            let tolsf = self.s.uround * vmnorm(n, &self.rwork[lyh..lyh + n], &self.rwork[lewt..lewt + n]);
+            let tolsf =
+                self.s.uround * vmnorm(n, &self.rwork[lyh..lyh + n], &self.rwork[lewt..lewt + n]);
             if tolsf > 0.01 {
                 panic!("LSODA: too much accuracy requested");
             }
@@ -495,7 +541,11 @@ impl Lsoda {
             self.s.init = 1;
             if self.s.meth != self.s.mused {
                 self.s.tsw = self.s.tn;
-                self.s.maxord = if self.s.meth == 2 { self.s.mxords } else { self.s.mxordn };
+                self.s.maxord = if self.s.meth == 2 {
+                    self.s.mxords
+                } else {
+                    self.s.mxordn
+                };
                 if self.s.meth == 2 {
                     let lwm = self.s.lwm;
                     self.rwork[lwm] = self.s.uround.sqrt();
@@ -674,7 +724,11 @@ impl Lsoda {
     fn yh_vmnorm(&self, col: usize) -> f64 {
         let s = &self.s;
         let off = s.lyh + col * s.nyh;
-        vmnorm(s.n, &self.rwork[off..off + s.n], &self.rwork[s.lewt..s.lewt + s.n])
+        vmnorm(
+            s.n,
+            &self.rwork[off..off + s.n],
+            &self.rwork[s.lewt..s.lewt + s.n],
+        )
     }
 
     fn prja(&mut self, f: &mut RhsFn, jac: &mut Option<&mut JacFn>, y: &mut [f64]) {
@@ -692,7 +746,11 @@ impl Lsoda {
                 self.rwork[lwm + 2 + i] = pd[i] * con;
             }
         } else {
-            let fac0 = vmnorm(n, &self.rwork[lsavf..lsavf + n], &self.rwork[lewt..lewt + n]);
+            let fac0 = vmnorm(
+                n,
+                &self.rwork[lsavf..lsavf + n],
+                &self.rwork[lewt..lewt + n],
+            );
             let mut r0 = 1000.0 * self.s.h.abs() * self.s.uround * n as f64 * fac0;
             if r0 == 0.0 {
                 r0 = 1.0;
@@ -715,7 +773,11 @@ impl Lsoda {
             }
             self.s.nfe += n as i32;
         }
-        self.s.pdnorm = fnorm(n, &self.rwork[lwm + 2..lwm + 2 + n * n], &self.rwork[lewt..lewt + n]) / hl0.abs();
+        self.s.pdnorm = fnorm(
+            n,
+            &self.rwork[lwm + 2..lwm + 2 + n * n],
+            &self.rwork[lewt..lewt + n],
+        ) / hl0.abs();
         let mut j = 2;
         for _ in 0..n {
             self.rwork[lwm + j] += 1.0;
@@ -735,9 +797,20 @@ impl Lsoda {
         dgetrs(n, &self.rwork[lwm + 2..lwm + 2 + n * n], &self.ipiv, x);
     }
 
-    fn corrector_loop(&mut self, f: &mut RhsFn, jac: &mut Option<&mut JacFn>, pnorm: f64) -> (Corrector, i32, f64) {
+    fn corrector_loop(
+        &mut self,
+        f: &mut RhsFn,
+        jac: &mut Option<&mut JacFn>,
+        pnorm: f64,
+    ) -> (Corrector, i32, f64) {
         let n = self.s.n;
-        let (lyh, nyh, lewt, lsavf, lacor) = (self.s.lyh, self.s.nyh, self.s.lewt, self.s.lsavf, self.s.lacor);
+        let (lyh, nyh, lewt, lsavf, lacor) = (
+            self.s.lyh,
+            self.s.nyh,
+            self.s.lewt,
+            self.s.lsavf,
+            self.s.lacor,
+        );
         let mut m = 0;
         let mut rate = 0.0f64;
         let mut del;
@@ -764,7 +837,8 @@ impl Lsoda {
         loop {
             if self.s.miter == 0 {
                 for i in 0..n {
-                    self.rwork[lsavf + i] = self.s.h * self.rwork[lsavf + i] - self.rwork[lyh + i + nyh];
+                    self.rwork[lsavf + i] =
+                        self.s.h * self.rwork[lsavf + i] - self.rwork[lyh + i + nyh];
                     y[i] = self.rwork[lsavf + i] - self.rwork[lacor + i];
                 }
                 del = vmnorm(n, &y, &self.rwork[lewt..lewt + n]);
@@ -774,7 +848,8 @@ impl Lsoda {
                 }
             } else {
                 for i in 0..n {
-                    y[i] = self.s.h * self.rwork[lsavf + i] - (self.rwork[lyh + i + nyh] + self.rwork[lacor + i]);
+                    y[i] = self.s.h * self.rwork[lsavf + i]
+                        - (self.rwork[lyh + i + nyh] + self.rwork[lacor + i]);
                 }
                 self.solsy(&mut y);
                 del = vmnorm(n, &y, &self.rwork[lewt..lewt + n]);
@@ -851,7 +926,13 @@ impl Lsoda {
     #[allow(unused_assignments)]
     fn stoda(&mut self, f: &mut RhsFn, jac: &mut Option<&mut JacFn>) {
         let n = self.s.n;
-        let (lyh, nyh, lewt, lsavf, lacor) = (self.s.lyh, self.s.nyh, self.s.lewt, self.s.lsavf, self.s.lacor);
+        let (lyh, nyh, lewt, lsavf, lacor) = (
+            self.s.lyh,
+            self.s.nyh,
+            self.s.lewt,
+            self.s.lsavf,
+            self.s.lacor,
+        );
         let mut rh = 0.0f64;
         let mut dsm = 0.0;
         let told = self.s.tn;
@@ -918,7 +999,11 @@ impl Lsoda {
             if m_corr == 0 {
                 dsm = del_corr / self.s.tesco[1 + (nqi - 1) * 3];
             } else if m_corr > 0 {
-                dsm = vmnorm(n, &self.rwork[lacor..lacor + n], &self.rwork[lewt..lewt + n]) / self.s.tesco[1 + (nqi - 1) * 3];
+                dsm = vmnorm(
+                    n,
+                    &self.rwork[lacor..lacor + n],
+                    &self.rwork[lewt..lewt + n],
+                ) / self.s.tesco[1 + (nqi - 1) * 3];
             }
             if dsm > 1.0 {
                 self.s.kflag -= 1;
@@ -1003,10 +1088,13 @@ impl Lsoda {
                                 nqm2 = self.s.mxords;
                                 let lm2 = self.s.mxords + 1;
                                 let exm2 = 1.0 / lm2 as f64;
-                                let dm2 = self.yh_vmnorm(lm2 as usize) / self.s.cm2[self.s.mxords as usize - 1];
+                                let dm2 = self.yh_vmnorm(lm2 as usize)
+                                    / self.s.cm2[self.s.mxords as usize - 1];
                                 rh2 = 1.0 / (1.2 * dm2.pw(exm2) + 0.0000012);
                             } else {
-                                let dm2 = dsm * (self.s.cm1[self.s.nq as usize - 1] / self.s.cm2[self.s.nq as usize - 1]);
+                                let dm2 = dsm
+                                    * (self.s.cm1[self.s.nq as usize - 1]
+                                        / self.s.cm2[self.s.nq as usize - 1]);
                                 rh2 = 1.0 / (1.2 * dm2.pw(exsm) + 0.0000012);
                                 nqm2 = self.s.nq;
                             }
@@ -1029,7 +1117,9 @@ impl Lsoda {
                     let exsm = 1.0 / self.s.l as f64;
                     let (mut dm1, mut rh1, nqm1, exm1);
                     if self.s.mxordn >= self.s.nq {
-                        dm1 = dsm * (self.s.cm2[self.s.nq as usize - 1] / self.s.cm1[self.s.nq as usize - 1]);
+                        dm1 = dsm
+                            * (self.s.cm2[self.s.nq as usize - 1]
+                                / self.s.cm1[self.s.nq as usize - 1]);
                         rh1 = 1.0 / (1.2 * dm1.pw(exsm) + 0.0000012);
                         nqm1 = self.s.nq;
                         exm1 = exsm;
@@ -1071,10 +1161,14 @@ impl Lsoda {
                     if self.s.l != self.s.lmax {
                         let lm = (self.s.lmax - 1) as usize;
                         for i in 0..n {
-                            self.rwork[lsavf + i] = self.rwork[lacor + i] - self.rwork[lyh + i + lm * nyh];
+                            self.rwork[lsavf + i] =
+                                self.rwork[lacor + i] - self.rwork[lyh + i + lm * nyh];
                         }
-                        let dup = vmnorm(n, &self.rwork[lsavf..lsavf + n], &self.rwork[lewt..lewt + n])
-                            / self.s.tesco[2 + (self.s.nq as usize - 1) * 3];
+                        let dup = vmnorm(
+                            n,
+                            &self.rwork[lsavf..lsavf + n],
+                            &self.rwork[lewt..lewt + n],
+                        ) / self.s.tesco[2 + (self.s.nq as usize - 1) * 3];
                         let exup = 1.0 / (self.s.l as f64 + 1.0);
                         rhup = 1.0 / (1.4 * dup.pw(exup) + 0.0000014);
                     }
@@ -1099,7 +1193,8 @@ impl Lsoda {
             let mut rhsm = 1.0 / (1.2 * dsm.pw(exsm) + 0.0000012);
             let mut rhdn = 0.0;
             if self.s.nq != 1 {
-                let ddn = self.yh_vmnorm((self.s.l - 1) as usize) / self.s.tesco[(self.s.nq as usize - 1) * 3];
+                let ddn = self.yh_vmnorm((self.s.l - 1) as usize)
+                    / self.s.tesco[(self.s.nq as usize - 1) * 3];
                 let exdn = 1.0 / self.s.nq as f64;
                 rhdn = 1.0 / (1.3 * ddn.pw(exdn) + 0.0000013);
             }
@@ -1222,12 +1317,43 @@ impl LsodaSolver {
         clippy::too_many_arguments,
         reason = "mirrors the `scipy.integrate.LSODA(...)` signature argument for argument; a parameter struct would obscure the 1:1 mapping"
     )]
-    pub fn new(t0: f64, y0: &[f64], t_bound: f64, max_step: f64, min_step: f64, rtol: f64, atol: &[f64], has_jac: bool) -> LsodaSolver {
+    pub fn new(
+        t0: f64,
+        y0: &[f64],
+        t_bound: f64,
+        max_step: f64,
+        min_step: f64,
+        rtol: f64,
+        atol: &[f64],
+        has_jac: bool,
+    ) -> LsodaSolver {
         let n = y0.len();
-        let direction = if t_bound != t0 { (t_bound - t0).signum() } else { 1.0 };
-        let max_step = if max_step == f64::INFINITY { 0.0 } else { max_step };
-        let rtol = if rtol < 100.0 * f64::EPSILON { 100.0 * f64::EPSILON } else { rtol };
-        let inner = Lsoda::new(n, y0, &[rtol], atol, max_step, min_step, 0.0 * direction, has_jac, t_bound);
+        let direction = if t_bound != t0 {
+            (t_bound - t0).signum()
+        } else {
+            1.0
+        };
+        let max_step = if max_step == f64::INFINITY {
+            0.0
+        } else {
+            max_step
+        };
+        let rtol = if rtol < 100.0 * f64::EPSILON {
+            100.0 * f64::EPSILON
+        } else {
+            rtol
+        };
+        let inner = Lsoda::new(
+            n,
+            y0,
+            &[rtol],
+            atol,
+            max_step,
+            min_step,
+            0.0 * direction,
+            has_jac,
+            t_bound,
+        );
         LsodaSolver {
             inner,
             t: t0,
@@ -1265,7 +1391,9 @@ impl LsodaSolver {
             return;
         }
         let t = self.t;
-        let (t_new, istate) = self.inner.call(f, jac, self.t, self.t_bound, 5, self.istate);
+        let (t_new, istate) = self
+            .inner
+            .call(f, jac, self.t, self.t_bound, 5, self.istate);
         if istate < 0 {
             self.status = Status::Failed;
             return;

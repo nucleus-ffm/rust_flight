@@ -29,7 +29,7 @@ pub mod pymath;
 pub mod rk_coefficients;
 pub mod rocket;
 pub mod scenario;
-pub mod tank;
 pub mod solver;
+pub mod tank;
 pub mod tools;
 pub mod vector_matrix;

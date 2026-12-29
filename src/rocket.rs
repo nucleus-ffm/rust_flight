@@ -1,12 +1,12 @@
 //! Port of `rocketpy.Rocket` and `rocketpy.Parachute`.
 
-use crate::pymath::PyPow;
 use crate::aero::{AeroSurface, SurfaceConfig};
 use crate::complex::C;
 use crate::control::{AirBrakes, Controller};
 use crate::corrections::Corrections;
 use crate::function::{Extrap, Function, Interp};
 use crate::motor::Motor;
+use crate::pymath::PyPow;
 use crate::tools::parallel_axis_theorem_from_com;
 use crate::vector_matrix::{Matrix, Vector};
 use std::cell::RefCell;
@@ -21,7 +21,11 @@ pub enum DragSource {
     /// Two-column CSV (mach, cd), optional header line, linear interpolation.
     CsvFile(String),
     /// (mach, cd) table with explicit interpolation / extrapolation.
-    Table { points: Vec<(f64, f64)>, interp: Interp, extrap: Extrap },
+    Table {
+        points: Vec<(f64, f64)>,
+        interp: Interp,
+        extrap: Extrap,
+    },
 }
 
 impl DragSource {
@@ -31,7 +35,11 @@ impl DragSource {
         match self {
             DragSource::Constant(v) => Function::constant(*v),
             DragSource::Points(p) => Function::from_points(p, None, None),
-            DragSource::Table { points, interp, extrap } => Function::from_points(points, Some(*interp), Some(*extrap)),
+            DragSource::Table {
+                points,
+                interp,
+                extrap,
+            } => Function::from_points(points, Some(*interp), Some(*extrap)),
             DragSource::CsvFile(path) => Function::from_points(
                 &crate::function::load_csv_points(path),
                 Some(Interp::Linear),
@@ -65,7 +73,10 @@ pub enum Trigger {
     Height(f64),
     /// A callable trigger (`trigger=func` in RocketPy). Like RocketPy it is
     /// evaluated on ascent too and always gets the height.
-    Custom { func: Rc<TriggerFn>, needs_u_dot: bool },
+    Custom {
+        func: Rc<TriggerFn>,
+        needs_u_dot: bool,
+    },
 }
 
 impl Trigger {
@@ -74,7 +85,10 @@ impl Trigger {
     /// `acc`, `acceleration`) parameter; RocketPy then evaluates the
     /// derivative at the trigger time, otherwise `u_dot` is `None`.
     pub fn custom(needs_u_dot: bool, func: impl Fn(&TriggerInput) -> bool + 'static) -> Trigger {
-        Trigger::Custom { func: Rc::new(func), needs_u_dot }
+        Trigger::Custom {
+            func: Rc::new(func),
+            needs_u_dot,
+        }
     }
 }
 
@@ -83,7 +97,9 @@ impl std::fmt::Debug for Trigger {
         match self {
             Trigger::Apogee => write!(f, "Apogee"),
             Trigger::Height(h) => write!(f, "Height({h})"),
-            Trigger::Custom { needs_u_dot, .. } => write!(f, "Custom {{ needs_u_dot: {needs_u_dot} }}"),
+            Trigger::Custom { needs_u_dot, .. } => {
+                write!(f, "Custom {{ needs_u_dot: {needs_u_dot} }}")
+            }
         }
     }
 }
@@ -122,8 +138,8 @@ impl Parachute {
             Some(h) if h != 0.0 => h,
             _ => radius,
         };
-        let added_mass_coefficient =
-            1.068 * (1.0 - 1.465 * porosity - 0.25975 * porosity.pw(2.0) + 1.2626 * porosity.pw(3.0));
+        let added_mass_coefficient = 1.068
+            * (1.0 - 1.465 * porosity - 0.25975 * porosity.pw(2.0) + 1.2626 * porosity.pw(3.0));
         Parachute {
             name: name.to_string(),
             cd_s,
@@ -147,7 +163,13 @@ impl Parachute {
     }
     /// Whether the trigger needs the state derivative (`_expects_udot`).
     pub fn trigger_needs_u_dot(&self) -> bool {
-        matches!(self.trigger, Trigger::Custom { needs_u_dot: true, .. })
+        matches!(
+            self.trigger,
+            Trigger::Custom {
+                needs_u_dot: true,
+                ..
+            }
+        )
     }
 
     /// Evaluate the trigger (`Parachute.triggerfunc`).
@@ -238,9 +260,23 @@ impl Rocket {
     /// `Rocket(...)` followed by `add_motor(motor, position)`.
     pub fn new(cfg: &RocketConfig, motor: Motor, motor_position: f64) -> Rocket {
         let inertia = if cfg.inertia.len() == 3 {
-            [cfg.inertia[0], cfg.inertia[1], cfg.inertia[2], 0.0, 0.0, 0.0]
+            [
+                cfg.inertia[0],
+                cfg.inertia[1],
+                cfg.inertia[2],
+                0.0,
+                0.0,
+                0.0,
+            ]
         } else {
-            [cfg.inertia[0], cfg.inertia[1], cfg.inertia[2], cfg.inertia[3], cfg.inertia[4], cfg.inertia[5]]
+            [
+                cfg.inertia[0],
+                cfg.inertia[1],
+                cfg.inertia[2],
+                cfg.inertia[3],
+                cfg.inertia[4],
+                cfg.inertia[5],
+            ]
         };
         let zero = Function::constant(0.0);
         let mut r = Rocket {
@@ -265,7 +301,14 @@ impl Rocket {
             nozzle_to_cdm: 0.0,
             center_of_mass: zero.clone(),
             dry_i: [0.0; 6],
-            i: [zero.clone(), zero.clone(), zero.clone(), zero.clone(), zero.clone(), zero.clone()],
+            i: [
+                zero.clone(),
+                zero.clone(),
+                zero.clone(),
+                zero.clone(),
+                zero.clone(),
+                zero.clone(),
+            ],
             com_to_cdm_function: zero.clone(),
             nozzle_gyration_tensor: Matrix::identity(),
             aerodynamic_surfaces: vec![],
@@ -328,7 +371,8 @@ impl Rocket {
         // evaluate_nozzle_gyration_tensor
         let s33 = 0.5 * self.motor.nozzle_radius.pw(2.0);
         let s11 = 0.5 * s33 + 0.25 * self.nozzle_to_cdm.pw(2.0);
-        self.nozzle_gyration_tensor = Matrix::new([[s11, 0.0, 0.0], [0.0, s11, 0.0], [0.0, 0.0, s33]]);
+        self.nozzle_gyration_tensor =
+            Matrix::new([[s11, 0.0, 0.0], [0.0, s11, 0.0], [0.0, 0.0, s33]]);
     }
 
     fn evaluate_dry_inertias(&mut self) {
@@ -339,8 +383,10 @@ impl Rocket {
         let iw = self.inertia_without_motor;
         let di = self.motor.dry_inertia;
         self.dry_i = [
-            parallel_axis_theorem_from_com(iw[0], m, a) + parallel_axis_theorem_from_com(di[0], md, b),
-            parallel_axis_theorem_from_com(iw[1], m, a) + parallel_axis_theorem_from_com(di[1], md, b),
+            parallel_axis_theorem_from_com(iw[0], m, a)
+                + parallel_axis_theorem_from_com(di[0], md, b),
+            parallel_axis_theorem_from_com(iw[1], m, a)
+                + parallel_axis_theorem_from_com(di[1], md, b),
             iw[2] + di[2],
             iw[3] + di[3],
             iw[4] + di[4],
@@ -350,7 +396,9 @@ impl Rocket {
 
     fn evaluate_inertias(&mut self) {
         let prop_mass = &self.motor.propellant_mass;
-        let cdm_to_cpm = self.center_of_propellant_position.rsubs(self.center_of_dry_mass_position);
+        let cdm_to_cpm = self
+            .center_of_propellant_position
+            .rsubs(self.center_of_dry_mass_position);
         let pa = |pi: &Function| pi.add(&prop_mass.mul(&cdm_to_cpm.pows(2.0)));
         let p = &self.motor.propellant_i;
         self.i = [
@@ -390,12 +438,17 @@ impl Rocket {
             position.y - self.cm_eccentricity_y,
             (position.z - self.center_of_dry_mass_position) * self.csys,
         );
-        surf.rotation_surface_to_body.mul_vec(&Vector::new(surf.cpx, surf.cpy, surf.cpz)) + pos_origin
+        surf.rotation_surface_to_body
+            .mul_vec(&Vector::new(surf.cpx, surf.cpy, surf.cpz))
+            + pos_origin
     }
 
     fn evaluate_surfaces_cp_to_cdm(&mut self) {
-        self.surfaces_cp_to_cdm =
-            self.aerodynamic_surfaces.iter().map(|(s, p)| self.surface_cp_to_cdm(s, p)).collect();
+        self.surfaces_cp_to_cdm = self
+            .aerodynamic_surfaces
+            .iter()
+            .map(|(s, p)| self.surface_cp_to_cdm(s, p))
+            .collect();
     }
 
     fn evaluate_static_margin(&mut self) {
@@ -403,12 +456,19 @@ impl Rocket {
         let cp0 = self.cp_position.get(0.0);
         let diameter = 2.0 * self.radius;
         let sm = Function::from_real_fn(move |t| (com.get(t) - cp0) / diameter).muls(self.csys);
-        self.static_margin = sm.set_discrete(0.0, self.motor.burn_out_time, 200, Interp::Spline, Extrap::Constant);
+        self.static_margin = sm.set_discrete(
+            0.0,
+            self.motor.burn_out_time,
+            200,
+            Interp::Spline,
+            Extrap::Constant,
+        );
     }
 
     /// `stability_margin(mach, time)`.
     pub fn stability_margin(&self, mach: f64, time: f64) -> f64 {
-        ((self.center_of_mass.get(time) - self.cp_position.get(mach)) / (2.0 * self.radius)) * self.csys
+        ((self.center_of_mass.get(time) - self.cp_position.get(mach)) / (2.0 * self.radius))
+            * self.csys
     }
 
     /// `add_surfaces(surface, position)` for nose cones, fin sets and tails.
@@ -463,7 +523,7 @@ impl Rocket {
         self.add_cp_eccentricity(-x, -y);
         self.add_thrust_eccentricity(-x, -y);
         if self.corrections.cm_eccentricity_cp {
-            // KNOWN_ROCKETPY_BUGS.md #5: RocketPy only refreshes these when
+            // docs/known-rocketpy-bugs.md #5: RocketPy only refreshes these when
             // surfaces or the motor are added
             self.evaluate_surfaces_cp_to_cdm();
         }
@@ -481,15 +541,22 @@ impl Rocket {
 
     pub fn inertia_tensor_at(&self, t: f64) -> Matrix {
         let i = &self.i;
-        let (i11, i12, i13, i22, i23, i33) =
-            (i[0].get(t), i[3].get(t), i[4].get(t), i[1].get(t), i[5].get(t), i[2].get(t));
+        let (i11, i12, i13, i22, i23, i33) = (
+            i[0].get(t),
+            i[3].get(t),
+            i[4].get(t),
+            i[1].get(t),
+            i[5].get(t),
+            i[2].get(t),
+        );
         Matrix::new([[i11, i12, i13], [i12, i22, i23], [i13, i23, i33]])
     }
 
     pub fn inertia_tensor_derivative_at(&self, t: f64) -> Matrix {
         let i = &self.i;
         let d = |f: &Function| f.differentiate_complex_step(t);
-        let (i11, i12, i13, i22, i23, i33) = (d(&i[0]), d(&i[3]), d(&i[4]), d(&i[1]), d(&i[5]), d(&i[2]));
+        let (i11, i12, i13, i22, i23, i33) =
+            (d(&i[0]), d(&i[3]), d(&i[4]), d(&i[1]), d(&i[5]), d(&i[2]));
         Matrix::new([[i11, i12, i13], [i12, i22, i23], [i13, i23, i33]])
     }
 }

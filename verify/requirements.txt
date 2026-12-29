@@ -1,0 +1,12 @@
+# Python dependencies for the RocketPy verification harness.
+# These are only needed for development: flying scenarios with Rust does not
+# require Python, NumPy or SciPy.
+#
+# Versions below are the ones used for the verification report. RocketPy must
+# stay at 1.13.0 for the bit-exact comparisons.
+rocketpy==1.13.0
+numpy==2.5.5
+scipy==1.18.1
+matplotlib==3.11.2
+pyyaml==6.0.3
+multiprocess==0.70.19

@@ -2,19 +2,19 @@
 //! event detection (rail exit, apogee, impact, parachute triggers) and the
 //! post-processed outputs.
 
-use crate::pymath::PyPow;
 use crate::corrections::Corrections;
 use crate::environment::Environment;
 use crate::function::{Extrap, Function, Interp};
 use crate::ode::{Method, Status};
-use crate::solver::{Dense, Solver};
+use crate::pymath::PyPow;
 use crate::rocket::{Rocket, Trigger, TriggerInput};
+use crate::solver::{Dense, Solver};
 use crate::tools::{
     calculate_cubic_hermite_coefficients, euler313_to_quaternions, find_root_linear_interpolation,
     find_roots_cubic_function,
 };
 use crate::vector_matrix::{Matrix, Vector};
-use smallvec::{smallvec, SmallVec};
+use smallvec::{SmallVec, smallvec};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,11 +112,23 @@ pub struct Dynamics<'a> {
 pub type PostRow = [f64; 14];
 
 impl<'a> Dynamics<'a> {
-    pub fn eval(&self, d: Derivative, t: f64, u: &[f64], post: Option<&mut Vec<PostRow>>) -> Vec<f64> {
+    pub fn eval(
+        &self,
+        d: Derivative,
+        t: f64,
+        u: &[f64],
+        post: Option<&mut Vec<PostRow>>,
+    ) -> Vec<f64> {
         self.eval_inner(d, t, u, post)
     }
 
-    fn eval_inner(&self, d: Derivative, t: f64, u: &[f64], post: Option<&mut Vec<PostRow>>) -> Vec<f64> {
+    fn eval_inner(
+        &self,
+        d: Derivative,
+        t: f64,
+        u: &[f64],
+        post: Option<&mut Vec<PostRow>>,
+    ) -> Vec<f64> {
         match d {
             Derivative::Rail1 => self.udot_rail1(t, u, post),
             Derivative::Generalized => self.u_dot_generalized(t, u, post),
@@ -136,13 +148,18 @@ impl<'a> Dynamics<'a> {
         let (e0, e1, e2, e3) = (u[6], u[7], u[8], u[9]);
         let env = self.env;
         let total_mass_at_t = self.rocket.total_mass.get(t);
-        let fsv = Vector::new(env.wind_velocity_x.get(z) - vx, env.wind_velocity_y.get(z) - vy, -vz);
+        let fsv = Vector::new(
+            env.wind_velocity_x.get(z) - vx,
+            env.wind_velocity_y.get(z) - vy,
+            -vz,
+        );
         let free_stream_speed = fsv.norm();
         let free_stream_mach = free_stream_speed / env.speed_of_sound.get(z);
         let rho = env.density.get(z);
-        let motor_burning = self.rocket.motor.burn_start_time < t && t < self.rocket.motor.burn_out_time;
+        let motor_burning =
+            self.rocket.motor.burn_start_time < t && t < self.rocket.motor.burn_out_time;
         let drag_coeff = if self.corrections.rail_power_off_drag && !motor_burning {
-            self.rocket.power_off_drag.get(free_stream_mach) // KNOWN_ROCKETPY_BUGS.md #10
+            self.rocket.power_off_drag.get(free_stream_mach) // docs/known-rocketpy-bugs.md #10
         } else {
             self.rocket.power_on_drag.get(free_stream_mach)
         };
@@ -174,7 +191,12 @@ impl<'a> Dynamics<'a> {
         vec![vx, vy, vz, ax, ay, az, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     }
 
-    pub fn u_dot_generalized(&self, t: f64, u: &[f64], post: Option<&mut Vec<PostRow>>) -> Vec<f64> {
+    pub fn u_dot_generalized(
+        &self,
+        t: f64,
+        u: &[f64],
+        post: Option<&mut Vec<PostRow>>,
+    ) -> Vec<f64> {
         let rocket = self.rocket;
         let env = self.env;
         let motor = &rocket.motor;
@@ -191,15 +213,22 @@ impl<'a> Dynamics<'a> {
         let r_cm_z = &rocket.com_to_cdm_function;
         let r_cm = Vector::new(0.0, 0.0, r_cm_z.get(t));
         let r_cm_dot = Vector::new(0.0, 0.0, r_cm_z.differentiate_complex_step(t));
-        // KNOWN_ROCKETPY_BUGS.md #2: dx = 1e-6 amplifies round-off by ~1e12
-        let dx = if self.corrections.smooth_r_cm_ddot { 1e-3 } else { 1e-6 };
+        // docs/known-rocketpy-bugs.md #2: dx = 1e-6 amplifies round-off by ~1e12
+        let dx = if self.corrections.smooth_r_cm_ddot {
+            1e-3
+        } else {
+            1e-6
+        };
         let r_cm_ddot = Vector::new(0.0, 0.0, r_cm_z.differentiate(t, dx, 2));
         let r_noz = Vector::new(0.0, 0.0, rocket.nozzle_to_cdm);
         let s_nozzle = rocket.nozzle_gyration_tensor;
         let inertia_tensor = rocket.inertia_tensor_at(t);
         let i_dot = rocket.inertia_tensor_derivative_at(t);
 
-        let h = r_cm.cross_matrix().mul_mat(&r_cm.cross_matrix().neg()).scale(total_mass);
+        let h = r_cm
+            .cross_matrix()
+            .mul_mat(&r_cm.cross_matrix().neg())
+            .scale(total_mass);
         let i_cm = inertia_tensor.sub(&h);
 
         let k = Matrix::transformation([e0, e1, e2, e3]);
@@ -217,7 +246,10 @@ impl<'a> Dynamics<'a> {
         let free_stream_mach = free_stream_speed / speed_of_sound;
 
         let (net_thrust, drag_coeff) = if motor.burn_start_time < t && t < motor.burn_out_time {
-            (self.net_thrust(t, z), rocket.power_on_drag.get(free_stream_mach))
+            (
+                self.net_thrust(t, z),
+                rocket.power_on_drag.get(free_stream_mach),
+            )
         } else {
             (0.0, rocket.power_off_drag.get(free_stream_mach))
         };
@@ -225,8 +257,11 @@ impl<'a> Dynamics<'a> {
         for brakes in &rocket.air_brakes {
             if brakes.deployment_level() > 0.0 {
                 let brakes_cd = brakes.drag_cd(free_stream_mach);
-                let brakes_force =
-                    -0.5 * rho * (free_stream_speed.pw(2.0)) * brakes.reference_area_or(rocket.area) * brakes_cd;
+                let brakes_force = -0.5
+                    * rho
+                    * (free_stream_speed.pw(2.0))
+                    * brakes.reference_area_or(rocket.area)
+                    * brakes_cd;
                 if brakes.override_rocket_drag {
                     r3 = brakes_force; // substitutes the rocket drag
                 } else {
@@ -271,16 +306,21 @@ impl<'a> Dynamics<'a> {
         m2 -= rocket.cp_eccentricity_x * r3 + rocket.thrust_eccentricity_x * net_thrust;
         m3 += rocket.cp_eccentricity_x * r2 - rocket.cp_eccentricity_y * r1;
 
-        let weight_in_body_frame = kt.mul_vec(&Vector::new(0.0, 0.0, -total_mass * env.gravity.get(z)));
+        let weight_in_body_frame =
+            kt.mul_vec(&Vector::new(0.0, 0.0, -total_mass * env.gravity.get(z)));
 
         let t00 = total_mass * r_cm;
         let t03 = (2.0 * total_mass_dot) * (r_noz - r_cm) - (2.0 * total_mass) * r_cm_dot;
-        let t04 = Vector::new(0.0, 0.0, net_thrust) - total_mass * r_cm_ddot - (2.0 * total_mass_dot) * r_cm_dot
+        let t04 = Vector::new(0.0, 0.0, net_thrust)
+            - total_mass * r_cm_ddot
+            - (2.0 * total_mass_dot) * r_cm_dot
             + total_mass_ddot * (r_noz - r_cm);
         let t05 = s_nozzle.scale(total_mass_dot).sub(&i_dot);
 
-        let t20 = ((w ^ t00) ^ w) + (w ^ t03) + t04 + weight_in_body_frame + Vector::new(r1, r2, r3);
-        let t21 = (inertia_tensor.mul_vec(&w) ^ w) + t05.mul_vec(&w) - (weight_in_body_frame ^ r_cm)
+        let t20 =
+            ((w ^ t00) ^ w) + (w ^ t03) + t04 + weight_in_body_frame + Vector::new(r1, r2, r3);
+        let t21 = (inertia_tensor.mul_vec(&w) ^ w) + t05.mul_vec(&w)
+            - (weight_in_body_frame ^ r_cm)
             + Vector::new(m1, m2, m3);
 
         let w_dot = i_cm.inverse().mul_vec(&(t21 + (t20 ^ r_cm)));
@@ -298,10 +338,14 @@ impl<'a> Dynamics<'a> {
 
         if let Some(post) = post {
             post.push([
-                t, v_dot.x, v_dot.y, v_dot.z, w_dot.x, w_dot.y, w_dot.z, r1, r2, r3, m1, m2, m3, net_thrust,
+                t, v_dot.x, v_dot.y, v_dot.z, w_dot.x, w_dot.y, w_dot.z, r1, r2, r3, m1, m2, m3,
+                net_thrust,
             ]);
         }
-        vec![vx, vy, vz, v_dot.x, v_dot.y, v_dot.z, e_dot[0], e_dot[1], e_dot[2], e_dot[3], w_dot.x, w_dot.y, w_dot.z]
+        vec![
+            vx, vy, vz, v_dot.x, v_dot.y, v_dot.z, e_dot[0], e_dot[1], e_dot[2], e_dot[3], w_dot.x,
+            w_dot.y, w_dot.z,
+        ]
     }
 
     /// Legacy `solid_propulsion` equations of motion (`Flight.u_dot`).
@@ -313,12 +357,23 @@ impl<'a> Dynamics<'a> {
         let (vx, vy, vz) = (u[3], u[4], u[5]);
         let (e0, e1, e2, e3) = (u[6], u[7], u[8], u[9]);
         // RocketPy resets the angular velocities to zero here.
-        // RocketPy zeroes the angular velocity here (KNOWN_ROCKETPY_BUGS.md #1)
-        let (omega1, omega2, omega3) =
-            if self.corrections.solid_propulsion_omega { (u[10], u[11], u[12]) } else { (0.0, 0.0, 0.0) };
+        // RocketPy zeroes the angular velocity here (docs/known-rocketpy-bugs.md #1)
+        let (omega1, omega2, omega3) = if self.corrections.solid_propulsion_omega {
+            (u[10], u[11], u[12])
+        } else {
+            (0.0, 0.0, 0.0)
+        };
         let (mut r1, mut r2, mut m1, mut m2, mut m3) = (0.0, 0.0, 0.0, 0.0, 0.0);
         let pressure = env.pressure.get(z);
-        let (motor_i33, motor_i11, motor_i33_dot, motor_i11_dot, mass_flow_rate, propellant_mass, net_thrust);
+        let (
+            motor_i33,
+            motor_i11,
+            motor_i33_dot,
+            motor_i11_dot,
+            mass_flow_rate,
+            propellant_mass,
+            net_thrust,
+        );
         if motor.burn_start_time < t && t < motor.burn_out_time {
             motor_i33 = motor.inertia[2].get(t);
             motor_i11 = motor.inertia[0].get(t);
@@ -343,7 +398,9 @@ impl<'a> Dynamics<'a> {
         let rocket_dry_mass = rocket.dry_mass;
         let total_mass_at_t = propellant_mass + rocket_dry_mass;
         let mu = (propellant_mass * rocket_dry_mass) / (propellant_mass + rocket_dry_mass);
-        let b = -(rocket.center_of_propellant_position.get(0.0) - rocket.center_of_dry_mass_position) * rocket.csys;
+        let b = -(rocket.center_of_propellant_position.get(0.0)
+            - rocket.center_of_dry_mass_position)
+            * rocket.csys;
         let c = rocket.nozzle_to_cdm;
         let nozzle_radius = motor.nozzle_radius;
         let a11 = 1.0 - 2.0 * (e2.pw(2.0) + e3.pw(2.0));
@@ -373,8 +430,11 @@ impl<'a> Dynamics<'a> {
         for brakes in &rocket.air_brakes {
             if brakes.deployment_level() > 0.0 {
                 let brakes_cd = brakes.drag_cd(free_stream_mach);
-                let brakes_force =
-                    -0.5 * rho * (free_stream_speed.pw(2.0)) * brakes.reference_area_or(rocket.area) * brakes_cd;
+                let brakes_force = -0.5
+                    * rho
+                    * (free_stream_speed.pw(2.0))
+                    * brakes.reference_area_or(rocket.area)
+                    * brakes_cd;
                 if brakes.override_rocket_drag {
                     r3 = brakes_force;
                 } else {
@@ -393,8 +453,11 @@ impl<'a> Dynamics<'a> {
             let comp_cp = rocket.surfaces_cp_to_cdm[idx];
             let comp_vb = velocity_in_body_frame + (w ^ comp_cp);
             let comp_z = z + k.mul_vec(&comp_cp).z;
-            let comp_wind_vb =
-                kt.mul_vec(&Vector::new(env.wind_velocity_x.get(comp_z), env.wind_velocity_y.get(comp_z), 0.0));
+            let comp_wind_vb = kt.mul_vec(&Vector::new(
+                env.wind_velocity_x.get(comp_z),
+                env.wind_velocity_y.get(comp_z),
+                0.0,
+            ));
             let comp_stream_velocity = comp_wind_vb - comp_vb;
             let comp_stream_speed = comp_stream_velocity.norm();
             let comp_stream_mach = comp_stream_speed / speed_of_sound;
@@ -420,26 +483,36 @@ impl<'a> Dynamics<'a> {
         }
         m3 += rocket.cp_eccentricity_x * r2 - rocket.cp_eccentricity_y * r1;
 
-        let common = motor_i11_dot + mass_flow_rate * (rocket_dry_mass - 1.0) * (b / total_mass_at_t).pw(2.0);
-        let nozzle_term = mass_flow_rate * ((nozzle_radius / 2.0).pw(2.0) + (c - b * mu / rocket_dry_mass).pw(2.0));
+        let common = motor_i11_dot
+            + mass_flow_rate * (rocket_dry_mass - 1.0) * (b / total_mass_at_t).pw(2.0);
+        let nozzle_term = mass_flow_rate
+            * ((nozzle_radius / 2.0).pw(2.0) + (c - b * mu / rocket_dry_mass).pw(2.0));
         let alpha1 = (m1
-            - (omega2 * omega3 * (rocket_dry_i33 + motor_i33 - rocket_dry_i11 - motor_i11 - mu * b.pw(2.0))
+            - (omega2
+                * omega3
+                * (rocket_dry_i33 + motor_i33 - rocket_dry_i11 - motor_i11 - mu * b.pw(2.0))
                 + omega1 * (common - nozzle_term)))
             / (rocket_dry_i11 + motor_i11 + mu * b.pw(2.0));
         let alpha2 = (m2
-            - (omega1 * omega3 * (rocket_dry_i11 + motor_i11 + mu * b.pw(2.0) - rocket_dry_i33 - motor_i33)
+            - (omega1
+                * omega3
+                * (rocket_dry_i11 + motor_i11 + mu * b.pw(2.0) - rocket_dry_i33 - motor_i33)
                 + omega2 * (common - nozzle_term)))
             / (rocket_dry_i11 + motor_i11 + mu * b.pw(2.0));
-        let alpha3 = (m3 - omega3 * (motor_i33_dot - mass_flow_rate * (nozzle_radius.pw(2.0)) / 2.0))
+        let alpha3 = (m3
+            - omega3 * (motor_i33_dot - mass_flow_rate * (nozzle_radius.pw(2.0)) / 2.0))
             / (rocket_dry_i33 + motor_i33);
         let e0dot = 0.5 * (-omega1 * e1 - omega2 * e2 - omega3 * e3);
         let e1dot = 0.5 * (omega1 * e0 + omega3 * e2 - omega2 * e3);
         let e2dot = 0.5 * (omega2 * e0 - omega3 * e1 + omega1 * e3);
         let e3dot = 0.5 * (omega3 * e0 + omega2 * e1 - omega1 * e2);
         let l = Vector::new(
-            (r1 - b * propellant_mass * (omega2.pw(2.0) + omega3.pw(2.0)) - 2.0 * c * mass_flow_rate * omega2)
+            (r1 - b * propellant_mass * (omega2.pw(2.0) + omega3.pw(2.0))
+                - 2.0 * c * mass_flow_rate * omega2)
                 / total_mass_at_t,
-            (r2 + b * propellant_mass * (alpha3 + omega1 * omega2) + 2.0 * c * mass_flow_rate * omega1) / total_mass_at_t,
+            (r2 + b * propellant_mass * (alpha3 + omega1 * omega2)
+                + 2.0 * c * mass_flow_rate * omega1)
+                / total_mass_at_t,
             (r3 - b * propellant_mass * (alpha2 - omega1 * omega3) + net_thrust) / total_mass_at_t,
         );
         let acc = k.mul_vec(&l);
@@ -450,9 +523,13 @@ impl<'a> Dynamics<'a> {
         ay -= 2.0 * (vx * ev[2]);
         az -= 2.0 * (-vx * ev[1]);
         if let Some(post) = post {
-            post.push([t, ax, ay, az, alpha1, alpha2, alpha3, r1, r2, r3, m1, m2, m3, net_thrust]);
+            post.push([
+                t, ax, ay, az, alpha1, alpha2, alpha3, r1, r2, r3, m1, m2, m3, net_thrust,
+            ]);
         }
-        vec![vx, vy, vz, ax, ay, az, e0dot, e1dot, e2dot, e3dot, alpha1, alpha2, alpha3]
+        vec![
+            vx, vy, vz, ax, ay, az, e0dot, e1dot, e2dot, e3dot, alpha1, alpha2, alpha3,
+        ]
     }
 
     pub fn u_dot_parachute(&self, t: f64, u: &[f64], post: Option<&mut Vec<PostRow>>) -> Vec<f64> {
@@ -467,7 +544,8 @@ impl<'a> Dynamics<'a> {
         let freestream_x = vx - wind_velocity_x;
         let freestream_y = vy - wind_velocity_y;
         let freestream_z = vz;
-        let free_stream_speed = (freestream_x.pw(2.0) + freestream_y.pw(2.0) + freestream_z.pw(2.0)).pw(0.5);
+        let free_stream_speed =
+            (freestream_x.pw(2.0) + freestream_y.pw(2.0) + freestream_z.pw(2.0)).pw(0.5);
         let pseudo_drag = -0.5 * rho * c.cd_s * free_stream_speed;
         let dx = pseudo_drag * freestream_x;
         let dy = pseudo_drag * freestream_y;
@@ -542,7 +620,8 @@ fn merge_nodes(nodes: Vec<TimeNode>) -> Vec<TimeNode> {
         if let Some(last) = out.last_mut() {
             debug_assert!(last.t <= node.t, "merge_nodes expects sorted nodes");
             let same = last.t == node.t
-                || ((node.t - last.t) <= 2e-7 * last.t.abs().max(1.0) && round7_key(last.t) == round7_key(node.t));
+                || ((node.t - last.t) <= 2e-7 * last.t.abs().max(1.0)
+                    && round7_key(last.t) == round7_key(node.t));
             if same {
                 last.parachutes.extend(node.parachutes);
                 last.controllers.extend(node.controllers);
@@ -554,14 +633,23 @@ fn merge_nodes(nodes: Vec<TimeNode>) -> Vec<TimeNode> {
     out
 }
 
-fn parachute_nodes(rocket: &Rocket, parachutes: &[usize], t_init: f64, t_end: f64) -> Vec<TimeNode> {
+fn parachute_nodes(
+    rocket: &Rocket,
+    parachutes: &[usize],
+    t_init: f64,
+    t_end: f64,
+) -> Vec<TimeNode> {
     let mut nodes = vec![];
     for &p in parachutes {
         let interval = 1.0 / rocket.parachutes[p].sampling_rate;
         let i0 = (t_init / interval).ceil() as i64;
         let i1 = (t_end / interval).floor() as i64;
         for i in i0..=i1 {
-            nodes.push(TimeNode { t: i as f64 * interval, parachutes: smallvec![p], controllers: smallvec![] });
+            nodes.push(TimeNode {
+                t: i as f64 * interval,
+                parachutes: smallvec![p],
+                controllers: smallvec![],
+            });
         }
     }
     nodes
@@ -591,7 +679,10 @@ fn controller_nodes(rocket: &Rocket, t_init: f64, t_end: f64) -> Vec<TimeNode> {
 
 impl<'a> Flight<'a> {
     pub fn new(rocket: &'a Rocket, env: &'a Environment, cfg: FlightConfig) -> Flight<'a> {
-        assert!(cfg.rail_length > 0.0, "Rail length must be a positive value.");
+        assert!(
+            cfg.rail_length > 0.0,
+            "Rail length must be a positive value."
+        );
         let atol = cfg.atol.clone().unwrap_or_else(|| {
             let mut a = vec![1e-3; 6];
             a.extend([1e-6; 4]);
@@ -600,7 +691,10 @@ impl<'a> Flight<'a> {
         });
         let nozzle = rocket.nozzle_position;
         let (upper, lower) = match &rocket.rail_buttons {
-            Some(rb) => (rb.buttons_distance * rocket.csys + rb.position.z, rb.position.z),
+            Some(rb) => (
+                rb.buttons_distance * rocket.csys + rb.position.z,
+                rb.position.z,
+            ),
             None => (nozzle, nozzle),
         };
         let effective_1rl = cfg.rail_length - (nozzle - upper).abs();
@@ -663,7 +757,22 @@ impl<'a> Flight<'a> {
                 }
                 let e = euler313_to_quaternions(phi, theta, psi);
                 (
-                    vec![0.0, 0.0, 0.0, env.elevation, 0.0, 0.0, 0.0, e[0], e[1], e[2], e[3], 0.0, 0.0, 0.0],
+                    vec![
+                        0.0,
+                        0.0,
+                        0.0,
+                        env.elevation,
+                        0.0,
+                        0.0,
+                        0.0,
+                        e[0],
+                        e[1],
+                        e[2],
+                        e[3],
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
                     Derivative::Rail1,
                 )
             }
@@ -681,19 +790,44 @@ impl<'a> Flight<'a> {
         if f.controllers_active {
             // RocketPy evaluates the initial derivative with post-processing
             // when controllers exist (`__init_flight_state`).
-            let dynamics = Dynamics { rocket, env, chute: f.chute, corrections: f.cfg.corrections };
-            dynamics.eval(initial_derivative, f.t_initial, &f.y_sol, Some(&mut f.post_processed));
+            let dynamics = Dynamics {
+                rocket,
+                env,
+                chute: f.chute,
+                corrections: f.cfg.corrections,
+            };
+            dynamics.eval(
+                initial_derivative,
+                f.t_initial,
+                &f.y_sol,
+                Some(&mut f.post_processed),
+            );
         }
         f.phases = vec![
-            Phase { t: f.t_initial, derivative: Some(initial_derivative), callback: None, clear: false },
-            Phase { t: f.cfg.max_time, derivative: None, callback: None, clear: true },
+            Phase {
+                t: f.t_initial,
+                derivative: Some(initial_derivative),
+                callback: None,
+                clear: false,
+            },
+            Phase {
+                t: f.cfg.max_time,
+                derivative: None,
+                callback: None,
+                clear: true,
+            },
         ];
         f.simulate(generalized);
         f
     }
 
     fn dynamics(&self) -> Dynamics<'a> {
-        Dynamics { rocket: self.rocket, env: self.env, chute: self.chute, corrections: self.cfg.corrections }
+        Dynamics {
+            rocket: self.rocket,
+            env: self.env,
+            chute: self.chute,
+            corrections: self.cfg.corrections,
+        }
     }
 
     // ------------------------------------------------------------ phases
@@ -718,14 +852,24 @@ impl<'a> Flight<'a> {
                 self.add_phase(phase, idx);
             }
             Some(index) => {
-                let norm = |i: i64| -> usize { if i < 0 { (len + i) as usize } else { i as usize } };
+                let norm = |i: i64| -> usize {
+                    if i < 0 {
+                        (len + i) as usize
+                    } else {
+                        i as usize
+                    }
+                };
                 let next_t = self.phases[norm(index)].t;
                 let prev_t = self.phases[norm(index - 1)].t;
                 if prev_t < phase.t && phase.t < next_t {
                     self.phases.insert(norm(index), phase);
                     return;
                 }
-                let adjust = if phase.t == prev_t || phase.t == next_t { 1e-7 } else { 0.0 };
+                let adjust = if phase.t == prev_t || phase.t == next_t {
+                    1e-7
+                } else {
+                    0.0
+                };
                 let new_index = if phase.t < prev_t {
                     index - 1
                 } else if phase.t > next_t {
@@ -763,20 +907,35 @@ impl<'a> Flight<'a> {
                 self.chute = cb;
             }
             self.function_evaluations.push(0);
-            let derivative = self.phases[pi].derivative.expect("phase without derivative");
+            let derivative = self.phases[pi]
+                .derivative
+                .expect("phase without derivative");
             let phase_t = self.phases[pi].t;
             let phase_clear = self.phases[pi].clear;
             let mut solver = self.make_solver(derivative, phase_t, time_bound);
 
             // time nodes
-            let mut nodes = vec![TimeNode { t: phase_t, parachutes: SmallVec::new(), controllers: SmallVec::new() }];
+            let mut nodes = vec![TimeNode {
+                t: phase_t,
+                parachutes: SmallVec::new(),
+                controllers: SmallVec::new(),
+            }];
             if !self.cfg.time_overshoot {
-                nodes.extend(parachute_nodes(self.rocket, &self.remaining_parachutes, phase_t, time_bound));
+                nodes.extend(parachute_nodes(
+                    self.rocket,
+                    &self.remaining_parachutes,
+                    phase_t,
+                    time_bound,
+                ));
                 // Discrete controllers get regular nodes; continuous ones
                 // are called after every solver step.
                 nodes.extend(controller_nodes(self.rocket, phase_t, time_bound));
             }
-            nodes.push(TimeNode { t: time_bound, parachutes: SmallVec::new(), controllers: SmallVec::new() });
+            nodes.push(TimeNode {
+                t: time_bound,
+                parachutes: SmallVec::new(),
+                controllers: SmallVec::new(),
+            });
             nodes.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap());
             let mut nodes = merge_nodes(nodes);
             if phase_clear {
@@ -811,12 +970,19 @@ impl<'a> Flight<'a> {
                 let mut triggered_here = false;
                 for p in node_paras {
                     let y = self.y_sol.clone();
-                    let on_rail = self.cfg.corrections.no_parachutes_on_rail && derivative == Derivative::Rail1;
-                    if !on_rail && self.remaining_parachutes.contains(&p) && self.evaluate_trigger(p, &y, self.t, derivative)
+                    let on_rail = self.cfg.corrections.no_parachutes_on_rail
+                        && derivative == Derivative::Rail1;
+                    if !on_rail
+                        && self.remaining_parachutes.contains(&p)
+                        && self.evaluate_trigger(p, &y, self.t, derivative)
                     {
                         self.deploy_parachute(p, node_t, pi, derivative);
                         nodes.truncate(ni + 1);
-                        nodes.push(TimeNode { t: self.t, parachutes: SmallVec::new(), controllers: SmallVec::new() });
+                        nodes.push(TimeNode {
+                            t: self.t,
+                            parachutes: SmallVec::new(),
+                            controllers: SmallVec::new(),
+                        });
                         solver.set_status(Status::Finished);
                         self.parachute_events.push((self.t, p));
                         triggered_here = true;
@@ -847,11 +1013,26 @@ impl<'a> Flight<'a> {
                     // Continuous controllers run after every solver step.
                     self.call_continuous_controllers();
 
-                    if self.check_simulation_events(&mut solver, derivative, generalized, pi, &mut nodes, ni) {
+                    if self.check_simulation_events(
+                        &mut solver,
+                        derivative,
+                        generalized,
+                        pi,
+                        &mut nodes,
+                        ni,
+                    ) {
                         break;
                     }
                     if self.cfg.time_overshoot
-                        && self.process_overshootable_nodes(&mut solver, derivative, pi, phase_t, phase_clear, &mut nodes, ni)
+                        && self.process_overshootable_nodes(
+                            &mut solver,
+                            derivative,
+                            pi,
+                            phase_t,
+                            phase_clear,
+                            &mut nodes,
+                            ni,
+                        )
                     {
                         break;
                     }
@@ -873,14 +1054,30 @@ impl<'a> Flight<'a> {
     fn call_continuous_controllers(&self) {
         for controller in self.rocket.controllers.borrow().iter() {
             if controller.is_continuous() {
-                controller.call(self.t, &self.y_sol, &self.solution, &self.rocket.air_brakes, self.env);
+                controller.call(
+                    self.t,
+                    &self.y_sol,
+                    &self.solution,
+                    &self.rocket.air_brakes,
+                    self.env,
+                );
             }
         }
     }
 
     fn push_post_process(&mut self, derivative: Derivative) {
-        let dynamics = Dynamics { rocket: self.rocket, env: self.env, chute: self.chute, corrections: self.cfg.corrections };
-        dynamics.eval(derivative, self.t, &self.y_sol, Some(&mut self.post_processed));
+        let dynamics = Dynamics {
+            rocket: self.rocket,
+            env: self.env,
+            chute: self.chute,
+            corrections: self.cfg.corrections,
+        };
+        dynamics.eval(
+            derivative,
+            self.t,
+            &self.y_sol,
+            Some(&mut self.post_processed),
+        );
     }
 
     fn dense(&self, solver: &mut Solver, derivative: Derivative) -> Dense {
@@ -891,7 +1088,11 @@ impl<'a> Flight<'a> {
 
     fn finish_phase(solver: &mut Solver, nodes: &mut Vec<TimeNode>, ni: usize, t: f64) {
         nodes.truncate(ni + 1);
-        nodes.push(TimeNode { t, parachutes: SmallVec::new(), controllers: SmallVec::new() });
+        nodes.push(TimeNode {
+            t,
+            parachutes: SmallVec::new(),
+            controllers: SmallVec::new(),
+        });
         solver.set_status(Status::Finished);
     }
 
@@ -944,16 +1145,28 @@ impl<'a> Flight<'a> {
         let yp1 = sumdot(s1);
         self.solution[n - 2][3] += elev;
         self.solution[n - 1][3] += elev;
-        let (mut a, b, c, d) =
-            calculate_cubic_hermite_coefficients(0.0, solver.step_size().unwrap(), y0, yp0, y1, yp1);
+        let (mut a, b, c, d) = calculate_cubic_hermite_coefficients(
+            0.0,
+            solver.step_size().unwrap(),
+            y0,
+            yp0,
+            y1,
+            yp1,
+        );
         if !self.cfg.corrections.rail_exit_offset {
-            a += 1e-5; // RocketPy: "TODO: why??" (KNOWN_ROCKETPY_BUGS.md #3)
+            a += 1e-5; // RocketPy: "TODO: why??" (docs/known-rocketpy-bugs.md #3)
         }
         let roots = find_roots_cubic_function(a, b, c, d);
-        let valid: Vec<f64> =
-            roots.iter().filter(|r| 0.0 < r.re && r.re < t1 && r.im.abs() < 0.001).map(|r| r.re).collect();
+        let valid: Vec<f64> = roots
+            .iter()
+            .filter(|r| 0.0 < r.re && r.re < t1 && r.im.abs() < 0.001)
+            .map(|r| r.re)
+            .collect();
         if valid.len() != 1 {
-            panic!("Expected one valid root for rail exit time, found {}", valid.len());
+            panic!(
+                "Expected one valid root for rail exit time, found {}",
+                valid.len()
+            );
         }
         self.t = valid[0] + self.solution[n - 2][0];
         let dense = self.dense(solver, derivative);
@@ -965,7 +1178,15 @@ impl<'a> Flight<'a> {
         self.out_of_rail_time_index = self.solution.len() - 1;
         self.out_of_rail_state = Some(self.y_sol.clone());
         let t = self.t;
-        self.add_phase(Phase { t, derivative: Some(generalized), callback: None, clear: true }, Some(pi as i64 + 1));
+        self.add_phase(
+            Phase {
+                t,
+                derivative: Some(generalized),
+                callback: None,
+                clear: true,
+            },
+            Some(pi as i64 + 1),
+        );
         Self::finish_phase(solver, nodes, ni, t);
         true
     }
@@ -983,7 +1204,7 @@ impl<'a> Flight<'a> {
         let (t1, vz1) = (self.solution[n - 1][0], self.solution[n - 1][6]);
         let dense = self.dense(solver, derivative);
         let t_root = if self.cfg.corrections.apogee_root && vz0 > 0.0 && vz1 <= 0.0 {
-            // KNOWN_ROCKETPY_BUGS.md #8: root of vz on the dense output
+            // docs/known-rocketpy-bugs.md #8: root of vz on the dense output
             crate::ode::brentq(&|t| dense.eval(t)[5], t0, t1, 4.0 * f64::EPSILON)
         } else {
             find_root_linear_interpolation(t0, t1, vz0, vz1, 0.0)
@@ -1001,7 +1222,15 @@ impl<'a> Flight<'a> {
             row.extend_from_slice(&state);
             self.solution[n - 1] = row;
             self.phases.truncate(pi + 1);
-            self.add_phase(Phase { t: t_root, derivative: None, callback: None, clear: true }, None);
+            self.add_phase(
+                Phase {
+                    t: t_root,
+                    derivative: None,
+                    callback: None,
+                    clear: true,
+                },
+                None,
+            );
             Self::finish_phase(solver, nodes, ni, t_root);
             return true;
         } else if self.solution.len() > 2 {
@@ -1033,8 +1262,11 @@ impl<'a> Flight<'a> {
         );
         let roots = find_roots_cubic_function(a, b, c, d);
         let t1 = s1[0] - s0[0];
-        let valid: Vec<f64> =
-            roots.iter().filter(|r| r.im.abs() < 0.001 && 0.0 < r.re && r.re < t1).map(|r| r.re).collect();
+        let valid: Vec<f64> = roots
+            .iter()
+            .filter(|r| r.im.abs() < 0.001 && 0.0 < r.re && r.re < t1)
+            .map(|r| r.re)
+            .collect();
         if valid.len() > 1 {
             panic!("Multiple roots found when solving for impact time.");
         }
@@ -1053,7 +1285,15 @@ impl<'a> Flight<'a> {
         self.impact_velocity = self.y_sol[5];
         let t = self.t;
         self.phases.truncate(pi + 1);
-        self.add_phase(Phase { t, derivative: None, callback: None, clear: true }, None);
+        self.add_phase(
+            Phase {
+                t,
+                derivative: None,
+                callback: None,
+                clear: true,
+            },
+            None,
+        );
         Self::finish_phase(solver, nodes, ni, t);
         true
     }
@@ -1069,8 +1309,15 @@ impl<'a> Flight<'a> {
         } else {
             0.0
         };
-        let u_dot = chute.trigger_needs_u_dot().then(|| self.dynamics().eval(derivative, t, y, None));
-        chute.triggered(&TriggerInput { pressure, height, state: y, u_dot: u_dot.as_deref() })
+        let u_dot = chute
+            .trigger_needs_u_dot()
+            .then(|| self.dynamics().eval(derivative, t, y, None));
+        chute.triggered(&TriggerInput {
+            pressure,
+            height,
+            state: y,
+            u_dot: u_dot.as_deref(),
+        })
     }
 
     /// Remove parachute `p` and create the lag / inflated phases.
@@ -1079,7 +1326,15 @@ impl<'a> Flight<'a> {
         let chute = self.rocket.parachutes[p].clone();
         let mut i = 1i64;
         if chute.lag != 0.0 {
-            self.add_phase(Phase { t: node_t, derivative: Some(derivative), callback: None, clear: true }, Some(pi as i64 + i));
+            self.add_phase(
+                Phase {
+                    t: node_t,
+                    derivative: Some(derivative),
+                    callback: None,
+                    clear: true,
+                },
+                Some(pi as i64 + i),
+            );
             i += 1;
         }
         let cb = ParachuteState {
@@ -1090,7 +1345,12 @@ impl<'a> Flight<'a> {
             added_mass_coefficient: chute.added_mass_coefficient,
         };
         self.add_phase(
-            Phase { t: node_t + chute.lag, derivative: Some(Derivative::Parachute), callback: Some(cb), clear: false },
+            Phase {
+                t: node_t + chute.lag,
+                derivative: Some(Derivative::Parachute),
+                callback: Some(cb),
+                clear: false,
+            },
             Some(pi as i64 + i),
         );
     }
@@ -1113,7 +1373,11 @@ impl<'a> Flight<'a> {
         let t_prev = self.solution[n - 2][0];
         let mut over = parachute_nodes(self.rocket, &self.remaining_parachutes, t_prev, self.t);
         over.extend(controller_nodes(self.rocket, t_prev, self.t));
-        over.push(TimeNode { t: self.t, parachutes: SmallVec::new(), controllers: SmallVec::new() });
+        over.push(TimeNode {
+            t: self.t,
+            parachutes: SmallVec::new(),
+            controllers: SmallVec::new(),
+        });
         over.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap());
         let mut over = merge_nodes(over);
         if over[0].t == phase_t && phase_clear {
@@ -1143,18 +1407,19 @@ impl<'a> Flight<'a> {
             };
             for p in paras {
                 if self.cfg.corrections.no_parachutes_on_rail && derivative == Derivative::Rail1 {
-                    continue; // KNOWN_ROCKETPY_BUGS.md #14
+                    continue; // docs/known-rocketpy-bugs.md #14
                 }
                 let is_ascending = partial[5] >= 0.0;
                 if self.rocket.parachutes[p].trigger_falling_only() && is_ascending {
                     continue;
                 }
-                let triggered = if matches!(self.rocket.parachutes[p].trigger, Trigger::Custom { .. }) {
-                    let y = full.get_or_insert_with(|| dense.eval(node_t));
-                    self.evaluate_trigger(p, y, node_t, derivative)
-                } else {
-                    self.evaluate_trigger(p, &partial, node_t, derivative)
-                };
+                let triggered =
+                    if matches!(self.rocket.parachutes[p].trigger, Trigger::Custom { .. }) {
+                        let y = full.get_or_insert_with(|| dense.eval(node_t));
+                        self.evaluate_trigger(p, y, node_t, derivative)
+                    } else {
+                        self.evaluate_trigger(p, &partial, node_t, derivative)
+                    };
                 if !triggered {
                     continue;
                 }
@@ -1221,8 +1486,15 @@ impl<'a> Flight<'a> {
             if let Some(cb) = phase.callback {
                 chute = cb;
             }
-            let Some(derivative) = phase.derivative else { continue };
-            let dynamics = Dynamics { rocket: self.rocket, env: self.env, chute, corrections: self.cfg.corrections };
+            let Some(derivative) = phase.derivative else {
+                continue;
+            };
+            let dynamics = Dynamics {
+                rocket: self.rocket,
+                env: self.env,
+                chute,
+                corrections: self.cfg.corrections,
+            };
             for step in &self.solution {
                 if (init_time < step[0] && step[0] <= final_time)
                     || (init_time == self.t_initial && step[0] == self.t_initial)
@@ -1265,7 +1537,11 @@ impl<'a> Flight<'a> {
     fn profile_from_z(&self, f: &Function) -> Function {
         let z = self.column(3);
         let a = z.array().unwrap();
-        let pts: Vec<(f64, f64)> = a.x.iter().zip(a.y.iter()).map(|(&t, &zz)| (t, f.get(zz))).collect();
+        let pts: Vec<(f64, f64)> =
+            a.x.iter()
+                .zip(a.y.iter())
+                .map(|(&t, &zz)| (t, f.get(zz)))
+                .collect();
         Function::from_points(&pts, Some(Interp::Spline), Some(Extrap::Constant))
     }
 
@@ -1280,10 +1556,24 @@ impl<'a> Flight<'a> {
             let pts: Vec<(f64, f64)> = t.iter().cloned().zip(y).collect();
             Function::from_points(&pts, Some(Interp::Spline), Some(Extrap::Constant))
         };
-        let svx = mk(wx.y_array().iter().zip(vx.y_array()).map(|(a, b)| a - b).collect());
-        let svy = mk(wy.y_array().iter().zip(vy.y_array()).map(|(a, b)| a - b).collect());
+        let svx = mk(wx
+            .y_array()
+            .iter()
+            .zip(vx.y_array())
+            .map(|(a, b)| a - b)
+            .collect());
+        let svy = mk(wy
+            .y_array()
+            .iter()
+            .zip(vy.y_array())
+            .map(|(a, b)| a - b)
+            .collect());
         let svz = mk(vz.y_array().iter().map(|v| 0.0 - v).collect());
-        let fss = svx.pows(2.0).add(&svy.pows(2.0)).add(&svz.pows(2.0)).pows(0.5);
+        let fss = svx
+            .pows(2.0)
+            .add(&svy.pows(2.0))
+            .add(&svz.pows(2.0))
+            .pows(0.5);
         fss.recast(Some(Interp::Spline), Some(Extrap::Constant))
     }
 
@@ -1302,13 +1592,19 @@ impl<'a> Flight<'a> {
         let m = self.mach_number();
         let a = m.array().unwrap();
         let pts: Vec<(f64, f64)> =
-            a.x.iter().zip(a.y.iter()).map(|(&t, &mach)| (t, self.rocket.stability_margin(mach, t))).collect();
+            a.x.iter()
+                .zip(a.y.iter())
+                .map(|(&t, &mach)| (t, self.rocket.stability_margin(mach, t)))
+                .collect();
         Function::from_points(&pts, Some(Interp::Linear), Some(Extrap::Zero))
     }
 
     pub fn max_dynamic_pressure(&self) -> f64 {
         let density = self.profile_from_z(&self.env.density);
-        let q = density.rmuls(0.5).mul(&self.free_stream_speed().pows(2.0)).with_extrap(Extrap::Zero);
+        let q = density
+            .rmuls(0.5)
+            .mul(&self.free_stream_speed().pows(2.0))
+            .with_extrap(Extrap::Zero);
         let i = Self::argmax(q.y_array());
         q.get(q.x_array()[i])
     }
@@ -1319,7 +1615,11 @@ impl<'a> Flight<'a> {
             let pts: Vec<(f64, f64)> = rows.iter().map(|r| (r[0], r[c])).collect();
             Function::from_points(&pts, Some(Interp::Spline), Some(Extrap::Zero))
         };
-        let acc = mk(1).pows(2.0).add(&mk(2).pows(2.0)).add(&mk(3).pows(2.0)).pows(0.5);
+        let acc = mk(1)
+            .pows(2.0)
+            .add(&mk(2).pows(2.0))
+            .add(&mk(3).pows(2.0))
+            .pows(0.5);
         let y = acc.y_array();
         y[Self::argmax(y)]
     }

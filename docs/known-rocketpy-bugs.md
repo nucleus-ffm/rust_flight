@@ -1,6 +1,6 @@
 # RocketPy 1.13.0 issues reproduced by this port
 
-`rocketpy_rs` targets bit-for-bit agreement with RocketPy, so it deliberately
+`rust_flight` targets bit-for-bit agreement with RocketPy, so it deliberately
 reproduces the behaviour below. All items were found by reading the RocketPy source
 during the port. None has been reported upstream or confirmed with a dedicated
 reproduction script yet.
@@ -155,9 +155,9 @@ specific configurations, **low** = cosmetic or edge case.
 ## Notes
 - Items 13, 14 and 1–3 are the strongest candidates for upstream reports. Minimal
   reproduction scripts are still to be written.
-- Every item with a **Correction** flag can be fixed in rocketpy_rs
-  (`rocketpy_rs::corrections`, scenario key `corrections = "all"` or per flag); the default
+- Every item with a **Correction** flag can be fixed in rust_flight
+  (`rust_flight::corrections`, scenario key `corrections = "all"` or per flag); the default
   keeps RocketPy's behaviour. `verify/corrections_effect.py` measures the effect of each flag.
 - Not a RocketPy bug but relevant: RocketPy results are only reproducible to ~1e-4–1e-3
-  across CPUs/BLAS builds (see item 2 and VERIFICATION.md). Exact comparisons in `verify/` therefore use
+  across CPUs/BLAS builds (see item 2 and verification.md). Exact comparisons in `verify/` therefore use
   `OPENBLAS_CORETYPE=Prescott`.

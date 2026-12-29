@@ -51,7 +51,9 @@ impl Solver {
         atol: &[f64],
     ) -> Solver {
         match method {
-            Method::LSODA => Solver::Lsoda(LsodaSolver::new(t0, y0, t_bound, max_step, min_step, rtol, atol, false)),
+            Method::LSODA => Solver::Lsoda(LsodaSolver::new(
+                t0, y0, t_bound, max_step, min_step, rtol, atol, false,
+            )),
             m => Solver::Rk(RkSolver::new(fun, m, t0, y0, t_bound, max_step, rtol, atol)),
         }
     }

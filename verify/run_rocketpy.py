@@ -201,7 +201,7 @@ def build_air_brakes(rocket, spec):
         controller_name=controller.get("name", "AirBrakes Controller"),
     )
     # add_air_brakes always starts at 0; a scenario may set another initial
-    # deployment (rocketpy_rs AirBrakes::new).
+    # deployment (rust_flight AirBrakes::new).
     if spec.get("deployment_level") is not None:
         brakes.initial_deployment_level = float(spec["deployment_level"])
         brakes._reset()
@@ -314,7 +314,7 @@ def sample(f, xs):
 
 def dump_results(name, solver, env, motor, rocket, flight, wall):
     """All compared quantities of a RocketPy simulation (format read by
-    verify/compare.py; the Rust twin is src/bin/verify_rs.rs)."""
+    verify/compare.py; the Rust twin is src/bin/rust_flight.rs)."""
     hs = list(np.linspace(-500, 82000, 331)) + [env.elevation + k for k in (0.5, 7.3, 123.4)]
     ps = list(np.linspace(500, 110000, 220))
     bt = motor.burn_out_time

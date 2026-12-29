@@ -1,16 +1,16 @@
 //! Runs a scenario with the Rust port and dumps the same fields as
 //! `verify/run_rocketpy.py`.
 //!
-//! Usage: verify_rs SCENARIO SOLVER [out.json]
+//! Usage: rust_flight SCENARIO SOLVER [out.json]
 //! SCENARIO: .json or .toml; SOLVER: LSODA | RK45 | DOP853 | RK23 | auto
 //! (`auto` = the scenario's `flight.ode_solver`, default LSODA).
-//! Option `--corrections=all|FLAG,FLAG,...`: opt-in fixes (rocketpy_rs::corrections).
+//! Option `--corrections=all|FLAG,FLAG,...`: opt-in fixes (rust_flight::corrections).
 
-use rocketpy_rs::flight::Flight;
-use rocketpy_rs::function::{linspace, Function};
-use rocketpy_rs::ode::Method;
-use rocketpy_rs::scenario;
-use serde_json::{json, Value};
+use rust_flight::flight::Flight;
+use rust_flight::function::{Function, linspace};
+use rust_flight::ode::Method;
+use rust_flight::scenario;
+use serde_json::{Value, json};
 use std::time::Instant;
 
 fn sample(f: &Function, xs: &[f64]) -> Vec<f64> {
@@ -19,7 +19,7 @@ fn sample(f: &Function, xs: &[f64]) -> Vec<f64> {
 
 fn main() {
     // `--corrections=all` (or a comma-separated list of flags) switches on
-    // fixes for RocketPy quirks, see rocketpy_rs::corrections
+    // fixes for RocketPy quirks, see rust_flight::corrections
     let mut corrections = None;
     let args: Vec<String> = std::env::args()
         .filter(|a| match a.strip_prefix("--corrections=") {
@@ -31,7 +31,7 @@ fn main() {
         })
         .collect();
     if args.len() < 3 {
-        eprintln!("usage: verify_rs SCENARIO(.json|.toml) SOLVER|auto [out.json]");
+        eprintln!("usage: rust_flight SCENARIO(.json|.toml) SOLVER|auto [out.json]");
         std::process::exit(2);
     }
     let mut spec = scenario::parse(&args[1]);
@@ -39,21 +39,34 @@ fn main() {
         spec["corrections"] = if c == "all" || c == "rocketpy" {
             serde_json::Value::String(c.clone())
         } else {
-            serde_json::Value::Object(c.split(',').map(|f| (f.to_string(), serde_json::Value::Bool(true))).collect())
+            serde_json::Value::Object(
+                c.split(',')
+                    .map(|f| (f.to_string(), serde_json::Value::Bool(true)))
+                    .collect(),
+            )
         };
     }
     let sc = scenario::from_value(spec);
     let solver_name = if args[2] == "auto" {
-        sc.flight_spec.get("ode_solver").and_then(|v| v.as_str()).unwrap_or("LSODA").to_string()
+        sc.flight_spec
+            .get("ode_solver")
+            .and_then(|v| v.as_str())
+            .unwrap_or("LSODA")
+            .to_string()
     } else {
         args[2].clone()
     };
-    let solver = Method::parse(&solver_name).unwrap_or_else(|| panic!("unsupported solver {solver_name}"));
+    let solver =
+        Method::parse(&solver_name).unwrap_or_else(|| panic!("unsupported solver {solver_name}"));
     let (env, rocket) = (&sc.env, &sc.rocket);
     let motor = &rocket.motor;
 
     let t0 = Instant::now();
-    let flight = Flight::new(rocket, env, scenario::flight_config(&sc.flight_spec, solver));
+    let flight = Flight::new(
+        rocket,
+        env,
+        scenario::flight_config(&sc.flight_spec, solver),
+    );
     let wall = t0.elapsed().as_secs_f64();
 
     let mut hs = linspace(-500.0, 82000.0, 331);
@@ -112,7 +125,11 @@ fn main() {
             ];
             if let Some(c) = s.coefficient_probe(&probes[0]) {
                 d["generic"] = json!(true);
-                d["coefficients"] = json!((0..6).map(|k| vec![c[k], s.coefficient_probe(&probes[1]).unwrap()[k]]).collect::<Vec<_>>());
+                d["coefficients"] = json!(
+                    (0..6)
+                        .map(|k| vec![c[k], s.coefficient_probe(&probes[1]).unwrap()[k]])
+                        .collect::<Vec<_>>()
+                );
             } else {
                 d["clalpha"] = json!(sample(&s.clalpha, &machs));
             }

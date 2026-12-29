@@ -1,9 +1,9 @@
 //! Tanks, liquid and hybrid motors against RocketPy (bit-exact).
 //! Expected values: `verify/make_tank_golden.py` (cases in tests/data/tank_cases.json).
 
-use rocketpy_rs::function::{Extrap, Function, Interp};
-use rocketpy_rs::scenario::tank_config;
-use rocketpy_rs::tank::Tank;
+use rust_flight::function::{Extrap, Function, Interp};
+use rust_flight::scenario::tank_config;
+use rust_flight::tank::Tank;
 use serde_json::Value;
 
 fn load(name: &str) -> Value {
@@ -11,7 +11,11 @@ fn load(name: &str) -> Value {
 }
 
 fn floats(v: &Value) -> Vec<f64> {
-    v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect()
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap())
+        .collect()
 }
 
 fn interp_name(i: Interp) -> &'static str {
@@ -37,17 +41,34 @@ pub fn check(tag: &str, f: &Function, want: &Value, sample_t: &[f64]) -> Option<
     let kind = want["kind"].as_str().unwrap();
     match (kind, f) {
         ("array", Function::Array(a)) => {
-            let (wi, we) = (want["interp"].as_str().unwrap(), want["extrap"].as_str().unwrap());
+            let (wi, we) = (
+                want["interp"].as_str().unwrap(),
+                want["extrap"].as_str().unwrap(),
+            );
             if interp_name(a.interp) != wi || extrap_name(a.extrap) != we {
-                return Some(format!("{tag}: interp/extrap {}/{} vs {wi}/{we}", interp_name(a.interp), extrap_name(a.extrap)));
+                return Some(format!(
+                    "{tag}: interp/extrap {}/{} vs {wi}/{we}",
+                    interp_name(a.interp),
+                    extrap_name(a.extrap)
+                ));
             }
-            for (name, got, exp) in [("x", &a.x, floats(&want["x"])), ("y", &a.y, floats(&want["y"]))] {
+            for (name, got, exp) in [
+                ("x", &a.x, floats(&want["x"])),
+                ("y", &a.y, floats(&want["y"])),
+            ] {
                 if got.len() != exp.len() {
-                    return Some(format!("{tag}: {name} length {} vs {}", got.len(), exp.len()));
+                    return Some(format!(
+                        "{tag}: {name} length {} vs {}",
+                        got.len(),
+                        exp.len()
+                    ));
                 }
                 for (i, (g, e)) in got.iter().zip(&exp).enumerate() {
                     if g.to_bits() != e.to_bits() && !(g.is_nan() && e.is_nan()) {
-                        return Some(format!("{tag}: {name}[{i}] {g:e} vs {e:e} (rel {:.1e})", ((g - e) / e).abs()));
+                        return Some(format!(
+                            "{tag}: {name}[{i}] {g:e} vs {e:e} (rel {:.1e})",
+                            ((g - e) / e).abs()
+                        ));
                     }
                 }
             }
@@ -64,7 +85,10 @@ pub fn check(tag: &str, f: &Function, want: &Value, sample_t: &[f64]) -> Option<
             for (i, (&t, e)) in sample_t.iter().zip(floats(&want["values"])).enumerate() {
                 let g = f.get(t);
                 if g.to_bits() != e.to_bits() && !(g.is_nan() && e.is_nan()) {
-                    return Some(format!("{tag}: f({t})[{i}] {g:e} vs {e:e} (rel {:.1e})", ((g - e) / e).abs()));
+                    return Some(format!(
+                        "{tag}: f({t})[{i}] {g:e} vs {e:e} (rel {:.1e})",
+                        ((g - e) / e).abs()
+                    ));
                 }
             }
             None
@@ -89,7 +113,12 @@ fn tanks_match_rocketpy() {
             ("volume", &g.volume),
             ("inverse_volume", &g.inverse_volume),
         ] {
-            errors.extend(check(&format!("{name}.geometry.{field}"), f, &want["geometry"][field], &sample_t));
+            errors.extend(check(
+                &format!("{name}.geometry.{field}"),
+                f,
+                &want["geometry"][field],
+                &sample_t,
+            ));
         }
         for (field, f) in [
             ("fluid_mass", &tank.fluid_mass),
@@ -107,16 +136,26 @@ fn tanks_match_rocketpy() {
             ("gas_inertia", &tank.gas_inertia),
             ("inertia", &tank.inertia),
         ] {
-            errors.extend(check(&format!("{name}.{field}"), f, &want[field], &sample_t));
+            errors.extend(check(
+                &format!("{name}.{field}"),
+                f,
+                &want[field],
+                &sample_t,
+            ));
         }
     }
-    assert!(errors.is_empty(), "{} mismatches:\n{}", errors.len(), errors.join("\n"));
+    assert!(
+        errors.is_empty(),
+        "{} mismatches:\n{}",
+        errors.len(),
+        errors.join("\n")
+    );
 }
 
 #[test]
 fn liquid_and_hybrid_motors_match_rocketpy() {
-    use rocketpy_rs::motor::Motor;
-    use rocketpy_rs::scenario::motor_config;
+    use rust_flight::motor::Motor;
+    use rust_flight::scenario::motor_config;
     let cases = load("tank_cases.json");
     let golden = load("tank_golden.json");
     let sample_t = floats(&golden["sample_t"]);
@@ -142,9 +181,17 @@ fn liquid_and_hybrid_motors_match_rocketpy() {
             ("I_11", &m.inertia[0]),
             ("I_33", &m.inertia[2]),
         ] {
-            errors.extend(check(&format!("{name}.{field}"), f, &want[field], &sample_t));
+            errors.extend(check(
+                &format!("{name}.{field}"),
+                f,
+                &want[field],
+                &sample_t,
+            ));
         }
-        for (field, v) in [("propellant_initial_mass", m.propellant_initial_mass), ("total_impulse", m.total_impulse)] {
+        for (field, v) in [
+            ("propellant_initial_mass", m.propellant_initial_mass),
+            ("total_impulse", m.total_impulse),
+        ] {
             let e = want[field].as_f64().unwrap();
             if v.to_bits() != e.to_bits() {
                 errors.push(format!("{name}.{field}: {v:e} vs {e:e}"));
@@ -157,5 +204,10 @@ fn liquid_and_hybrid_motors_match_rocketpy() {
             }
         }
     }
-    assert!(errors.is_empty(), "{} mismatches:\n{}", errors.len(), errors.join("\n"));
+    assert!(
+        errors.is_empty(),
+        "{} mismatches:\n{}",
+        errors.len(),
+        errors.join("\n")
+    );
 }

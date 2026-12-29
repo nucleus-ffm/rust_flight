@@ -1,10 +1,10 @@
 //! Port of `rocketpy.rocket.aero_surface` (nose cones, fin sets, tails).
 
-use crate::pymath::PyPow;
 use crate::complex::C;
 use crate::control::Coeff7;
 use crate::corrections::Corrections;
 use crate::function::{Function, Interp};
+use crate::pymath::PyPow;
 use crate::vector_matrix::{Matrix, Vector};
 use std::f64::consts::PI;
 
@@ -184,7 +184,15 @@ impl GenericModel {
         let beta = v.x.atan2(v.z);
         // RocketPy passes omega[0], omega[1], omega[2] as pitch, yaw and roll
         // rate, in that order.
-        let x = [alpha, beta, stream_mach, reynolds, omega.x, omega.y, omega.z];
+        let x = [
+            alpha,
+            beta,
+            stream_mach,
+            reynolds,
+            omega.x,
+            omega.y,
+            omega.z,
+        ];
 
         let (lift, side, drag, pitch, yaw, roll) = match self {
             GenericModel::Nonlinear(c) => {
@@ -204,28 +212,20 @@ impl GenericModel {
                 let dyn_area_damping =
                     0.5 * rho * stream_speed * reference_area * reference_length / 2.0;
                 let dyn_area_length = dyn_area * reference_length;
-                let dyn_area_length_damping = 0.5
-                    * rho
-                    * stream_speed
-                    * reference_area
-                    * reference_length.pw(2.0)
-                    / 2.0;
+                let dyn_area_length_damping =
+                    0.5 * rho * stream_speed * reference_area * reference_length.pw(2.0) / 2.0;
                 let forcing = |c: &[Coeff7; 6]| -> f64 {
                     c[0].eval(&x) + c[1].eval(&x) * alpha + c[2].eval(&x) * beta
                 };
                 let damping = |c: &[Coeff7; 6]| -> f64 {
-                    c[3].eval(&x) * omega.z
-                        + c[4].eval(&x) * omega.x
-                        + c[5].eval(&x) * omega.y
+                    c[3].eval(&x) * omega.z + c[4].eval(&x) * omega.x + c[5].eval(&x) * omega.y
                 };
                 (
                     dyn_area * forcing(&c.c_l) + dyn_area_damping * damping(&c.c_l),
                     dyn_area * forcing(&c.c_q) + dyn_area_damping * damping(&c.c_q),
                     dyn_area * forcing(&c.c_d) + dyn_area_damping * damping(&c.c_d),
-                    dyn_area_length * forcing(&c.c_m)
-                        + dyn_area_length_damping * damping(&c.c_m),
-                    dyn_area_length * forcing(&c.c_n)
-                        + dyn_area_length_damping * damping(&c.c_n),
+                    dyn_area_length * forcing(&c.c_m) + dyn_area_length_damping * damping(&c.c_m),
+                    dyn_area_length * forcing(&c.c_n) + dyn_area_length_damping * damping(&c.c_n),
                     dyn_area_length * forcing(&c.c_l_roll)
                         + dyn_area_length_damping * damping(&c.c_l_roll),
                 )
@@ -331,7 +331,8 @@ fn roll_forcing_interference_factor(tau: f64) -> f64 {
         * ((PI.pw(2.0) / 4.0) * ((tau + 1.0).pw(2.0) / tau.pw(2.0))
             + (PI * (tau.pw(2.0) + 1.0).pw(2.0) / (tau.pw(2.0) * (tau - 1.0).pw(2.0))) * asin_term
             - (2.0 * PI * (tau + 1.0)) / (tau * (tau - 1.0))
-            + ((tau.pw(2.0) + 1.0).pw(2.0) / (tau.pw(2.0) * (tau - 1.0).pw(2.0))) * asin_term.pw(2.0)
+            + ((tau.pw(2.0) + 1.0).pw(2.0) / (tau.pw(2.0) * (tau - 1.0).pw(2.0)))
+                * asin_term.pw(2.0)
             - (4.0 * (tau + 1.0)) / (tau * (tau - 1.0)) * asin_term
             + (8.0 / (tau - 1.0).pw(2.0)) * ((tau.pw(2.0) + 1.0) / (2.0 * tau)).ln())
 }
@@ -348,7 +349,13 @@ struct FinGeometry {
     roll_forcing_interference_factor: f64,
 }
 
-fn trapezoidal_geometry(root_chord: f64, tip_chord: f64, span: f64, rocket_radius: f64, sweep_length: f64) -> FinGeometry {
+fn trapezoidal_geometry(
+    root_chord: f64,
+    tip_chord: f64,
+    span: f64,
+    rocket_radius: f64,
+    sweep_length: f64,
+) -> FinGeometry {
     let yr = root_chord + tip_chord;
     let af = yr * span / 2.0;
     let ar = 2.0 * span.pw(2.0) / af;
@@ -363,7 +370,8 @@ fn trapezoidal_geometry(root_chord: f64, tip_chord: f64, span: f64, rocket_radiu
         / 12.0;
     let roll_damping_interference_factor = 1.0
         + (((tau - lambda) / tau) - ((1.0 - lambda) / (tau - 1.0)) * tau.ln())
-            / (((tau + 1.0) * (tau - lambda)) / 2.0 - ((1.0 - lambda) * (tau.pw(3.0) - 1.0)) / (3.0 * (tau - 1.0)));
+            / (((tau + 1.0) * (tau - lambda)) / 2.0
+                - ((1.0 - lambda) * (tau.pw(3.0) - 1.0)) / (3.0 * (tau - 1.0)));
     FinGeometry {
         af,
         ar,
@@ -382,7 +390,8 @@ fn elliptical_geometry(root_chord: f64, span: f64, r: f64) -> FinGeometry {
     let ar = 2.0 * span.pw(2.0) / af;
     let yma = span / (3.0 * PI) * (9.0 * PI.pw(2.0) - 64.0).sqrt();
     let roll_geometrical_constant =
-        root_chord * span * (3.0 * PI * span.pw(2.0) + 32.0 * r * span + 12.0 * PI * r.pw(2.0)) / 48.0;
+        root_chord * span * (3.0 * PI * span.pw(2.0) + 32.0 * r * span + 12.0 * PI * r.pw(2.0))
+            / 48.0;
     let tau = (span + r) / r;
     let lift_interference_factor = 1.0 + 1.0 / tau;
     let roll_damping_interference_factor = if span > r {
@@ -401,10 +410,15 @@ fn elliptical_geometry(root_chord: f64, span: f64, r: f64) -> FinGeometry {
         1.0 - (r.pw(2.0)
             * (2.0 * span.pw(3.0) - PI * span.pw(2.0) * r - 2.0 * span * r.pw(2.0)
                 + PI * r.pw(3.0)
-                + 2.0 * r.pw(2.0) * (-(span.pw(2.0)) + r.pw(2.0)).sqrt()
+                + 2.0
+                    * r.pw(2.0)
+                    * (-(span.pw(2.0)) + r.pw(2.0)).sqrt()
                     * (span / (-(span.pw(2.0)) + r.pw(2.0)).sqrt()).atan()
                 - PI * r.pw(2.0) * (-(span.pw(2.0)) + r.pw(2.0)).sqrt()))
-            / (2.0 * span * (-(span.pw(2.0)) + r.pw(2.0)) * (span.pw(2.0) / 3.0 + PI * span * r / 4.0))
+            / (2.0
+                * span
+                * (-(span.pw(2.0)) + r.pw(2.0))
+                * (span.pw(2.0) / 3.0 + PI * span * r / 4.0))
     } else {
         (28.0 - 3.0 * PI) / (4.0 + 3.0 * PI)
     };
@@ -423,8 +437,14 @@ fn elliptical_geometry(root_chord: f64, span: f64, r: f64) -> FinGeometry {
 /// `_FreeFormGeometry.infer_dimensions`: (root_chord, span).
 fn free_form_dimensions(pts: &[(f64, f64)]) -> (f64, f64) {
     let root_chord = (pts[0].0 - pts[pts.len() - 1].0).abs();
-    let ymax = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, |m, y| if y > m { y } else { m });
-    let ymin = pts.iter().map(|p| p.1).fold(f64::INFINITY, |m, y| if y < m { y } else { m });
+    let ymax = pts
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::NEG_INFINITY, |m, y| if y > m { y } else { m });
+    let ymin = pts
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::INFINITY, |m, y| if y < m { y } else { m });
     (root_chord, ymax - ymin)
 }
 
@@ -545,14 +565,20 @@ fn nose_shape(kind: &str, br: f64, len: f64, power: Option<f64>) -> Function {
         }),
         "tangent" | "tangentogive" | "ogive" => {
             let rho = (br.pw(2.0) + len.pw(2.0)) / (2.0 * br);
-            Function::from_fn(move |x: C| (C::real(rho.pw(2.0)) - (x - len).py_min(zero).pw(2.0)).sqrt() + (br - rho))
+            Function::from_fn(move |x: C| {
+                (C::real(rho.pw(2.0)) - (x - len).py_min(zero).pw(2.0)).sqrt() + (br - rho)
+            })
         }
-        "elliptical" => Function::from_fn(move |x: C| C::real(br) * (one - ((x - len) / len).pw(2.0)).sqrt()),
+        "elliptical" => {
+            Function::from_fn(move |x: C| C::real(br) * (one - ((x - len) / len).pw(2.0)).sqrt())
+        }
         "vonkarman" => Function::from_fn(move |x: C| {
             let t = theta(x);
             C::real(br) * (t - (t * 2.0).sin() / 2.0).pw(0.5) / PI.pw(0.5)
         }),
-        "parabolic" => Function::from_fn(move |x: C| C::real(br) * ((x * 2.0 / len - (x / len).pw(2.0)) / 1.0)),
+        "parabolic" => {
+            Function::from_fn(move |x: C| C::real(br) * ((x * 2.0 / len - (x / len).pw(2.0)) / 1.0))
+        }
         "powerseries" => {
             let p = power.expect("power required for powerseries nose cone");
             Function::from_fn(move |x: C| C::real(br) * (x / len).pw(p))
@@ -565,7 +591,13 @@ fn nose_shape(kind: &str, br: f64, len: f64, power: Option<f64>) -> Function {
 /// sphere of radius `bluffness * base_radius`, tangent to the nose curve; the
 /// tangent point is found with `fsolve`. Returns the effective nose length
 /// (RocketPy only replaces the length if it changes by at least 1 mm).
-fn bluff_nose_length(kind_raw: &str, shape: &Function, br: f64, len: f64, bluffness: Option<f64>) -> f64 {
+fn bluff_nose_length(
+    kind_raw: &str,
+    shape: &Function,
+    br: f64,
+    len: f64,
+    bluffness: Option<f64>,
+) -> f64 {
     let Some(b) = bluffness.filter(|&b| b != 0.0) else {
         return len;
     };
@@ -579,16 +611,28 @@ fn bluff_nose_length(kind_raw: &str, shape: &Function, br: f64, len: f64, bluffn
             return len; // RocketPy warns: bluffness too small, effective bluffness 0
         }
     }
-    let x_init = crate::minpack::fsolve(&mut |x: &[f64]| vec![find_radius(x[0]) - r_circle], &[r_circle]).x[0];
+    let x_init = crate::minpack::fsolve(
+        &mut |x: &[f64]| vec![find_radius(x[0]) - r_circle],
+        &[r_circle],
+    )
+    .x[0];
     let circle_center = find_x_intercept(x_init);
     // nosecone_x[-1] = (L - (center - r)) * linspace(0, 1, 127)[-1] ** 3
     let new_len = (len - (circle_center - r_circle)) * 1.0;
-    if (new_len - len).abs() >= 0.001 { new_len } else { len }
+    if (new_len - len).abs() >= 0.001 {
+        new_len
+    } else {
+        len
+    }
 }
 
 fn fin_num_correction(n: usize) -> f64 {
     let corrector = [2.37, 2.74, 2.99, 3.24];
-    if (5..=8).contains(&n) { corrector[n - 5] } else { n as f64 / 2.0 }
+    if (5..=8).contains(&n) {
+        corrector[n - 5]
+    } else {
+        n as f64 / 2.0
+    }
 }
 
 /// Build clalpha (multiple fins) and roll parameters exactly like
@@ -637,8 +681,16 @@ fn fin_set(
         cpy: 0.0,
         cpz,
         clalpha,
-        roll: Some(RollParameters { clf_delta, cld_omega, cant_angle_rad }),
-        rotation_surface_to_body: Matrix::new([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]]),
+        roll: Some(RollParameters {
+            clf_delta,
+            cld_omega,
+            cant_angle_rad,
+        }),
+        rotation_surface_to_body: Matrix::new([
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, -1.0],
+        ]),
         generic: None,
     }
 }
@@ -649,19 +701,36 @@ impl AeroSurface {
     }
 
     /// As [`AeroSurface::from_config`], with optional corrections (#11).
-    pub fn from_config_with(cfg: &SurfaceConfig, rocket_radius_default: f64, corr: Corrections) -> AeroSurface {
+    pub fn from_config_with(
+        cfg: &SurfaceConfig,
+        rocket_radius_default: f64,
+        corr: Corrections,
+    ) -> AeroSurface {
         let rot = Matrix::new([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]]);
         match cfg {
-            SurfaceConfig::NoseCone { length, kind, base_radius, bluffness, power, name, .. } => {
+            SurfaceConfig::NoseCone {
+                length,
+                kind,
+                base_radius,
+                bluffness,
+                power,
+                name,
+                ..
+            } => {
                 let base_radius = base_radius.unwrap_or(rocket_radius_default);
                 let rocket_radius = base_radius;
                 let length = *length;
                 let kind_norm = kind.replace(' ', "").to_lowercase();
                 if kind_norm == "powerseries" && bluffness.is_some_and(|b| b != 0.0) {
-                    panic!("Parameter 'bluffness' must be None or 0 when using a nose cone kind 'powerseries'.");
+                    panic!(
+                        "Parameter 'bluffness' must be None or 0 when using a nose cone kind 'powerseries'."
+                    );
                 }
                 if let Some(b) = bluffness {
-                    assert!((0.0..=1.0).contains(b), "Bluffness ratio of {b} is out of range. It must be between 0 and 1.");
+                    assert!(
+                        (0.0..=1.0).contains(b),
+                        "Bluffness ratio of {b} is out of range. It must be between 0 and 1."
+                    );
                 }
                 let k = match kind_norm.as_str() {
                     "conical" => 2.0 / 3.0,
@@ -686,7 +755,11 @@ impl AeroSurface {
                 };
                 let shape = nose_shape(&kind_norm, base_radius, length, *power);
                 // k uses the nominal length; the CP uses the (bluffness-reduced) length.
-                let kind_check = if corr.bluffness_kind_case { kind_norm.as_str() } else { kind.as_str() };
+                let kind_check = if corr.bluffness_kind_case {
+                    kind_norm.as_str()
+                } else {
+                    kind.as_str()
+                };
                 let length = bluff_nose_length(kind_check, &shape, base_radius, length, *bluffness);
                 let radius_ratio = base_radius / rocket_radius;
                 let cla = 2.0 * radius_ratio.pw(2.0);
@@ -706,32 +779,77 @@ impl AeroSurface {
                 }
             }
             SurfaceConfig::TrapezoidalFins {
-                n, root_chord, tip_chord, span, cant_angle, sweep_length, sweep_angle, radius, airfoil, name, ..
+                n,
+                root_chord,
+                tip_chord,
+                span,
+                cant_angle,
+                sweep_length,
+                sweep_angle,
+                radius,
+                airfoil,
+                name,
+                ..
             } => {
                 let r = radius.unwrap_or(rocket_radius_default);
                 let sweep_length = match (sweep_length, sweep_angle) {
-                    (Some(_), Some(_)) => panic!("Cannot use sweep_length and sweep_angle together"),
+                    (Some(_), Some(_)) => {
+                        panic!("Cannot use sweep_length and sweep_angle together")
+                    }
                     (_, Some(a)) => a.to_radians().tan() * span,
                     (Some(l), None) => *l,
                     (None, None) => root_chord - tip_chord,
                 };
                 let g = trapezoidal_geometry(*root_chord, *tip_chord, *span, r, sweep_length);
                 let (cr, ct) = (*root_chord, *tip_chord);
-                let cpz = (sweep_length / 3.0) * ((cr + 2.0 * ct) / (cr + ct)) + (1.0 / 6.0) * (cr + ct - cr * ct / (cr + ct));
+                let cpz = (sweep_length / 3.0) * ((cr + 2.0 * ct) / (cr + ct))
+                    + (1.0 / 6.0) * (cr + ct - cr * ct / (cr + ct));
                 fin_set(name.clone(), *n, r, *cant_angle, cpz, g, airfoil.as_ref())
             }
-            SurfaceConfig::EllipticalFins { n, root_chord, span, cant_angle, radius, airfoil, name, .. } => {
+            SurfaceConfig::EllipticalFins {
+                n,
+                root_chord,
+                span,
+                cant_angle,
+                radius,
+                airfoil,
+                name,
+                ..
+            } => {
                 let r = radius.unwrap_or(rocket_radius_default);
                 let g = elliptical_geometry(*root_chord, *span, r);
-                fin_set(name.clone(), *n, r, *cant_angle, 0.288 * root_chord, g, airfoil.as_ref())
+                fin_set(
+                    name.clone(),
+                    *n,
+                    r,
+                    *cant_angle,
+                    0.288 * root_chord,
+                    g,
+                    airfoil.as_ref(),
+                )
             }
-            SurfaceConfig::FreeFormFins { n, shape_points, cant_angle, radius, airfoil, name, .. } => {
+            SurfaceConfig::FreeFormFins {
+                n,
+                shape_points,
+                cant_angle,
+                radius,
+                airfoil,
+                name,
+                ..
+            } => {
                 let r = radius.unwrap_or(rocket_radius_default);
                 let (_root_chord, span) = free_form_dimensions(shape_points);
                 let (g, cpz) = free_form_geometry(shape_points, span, r);
                 fin_set(name.clone(), *n, r, *cant_angle, cpz, g, airfoil.as_ref())
             }
-            SurfaceConfig::Tail { top_radius, bottom_radius, length, radius, name, .. } => {
+            SurfaceConfig::Tail {
+                top_radius,
+                bottom_radius,
+                length,
+                radius,
+                name,
+                ..
+            } => {
                 let rr = radius.unwrap_or(rocket_radius_default);
                 let (tr, br) = (*top_radius, *bottom_radius);
                 let cla = 2.0 * ((br / rr).pw(2.0) - (tr / rr).pw(2.0));

@@ -5,13 +5,13 @@
 //! these routines reproduce the reference operation order, so any refactor
 //! that changes rounding shows up here before it shows up in a flight.
 
-use rocketpy_rs::aero::{AeroSurface, SurfaceConfig};
-use rocketpy_rs::function::{Extrap, Function, Interp};
-use rocketpy_rs::lapack::dgetrf;
-use rocketpy_rs::lsoda::LsodaSolver;
-use rocketpy_rs::minpack::fsolve;
-use rocketpy_rs::ode::{blas_ddot, gemv_t, Status};
-use rocketpy_rs::pymath::PyPow;
+use rust_flight::aero::{AeroSurface, SurfaceConfig};
+use rust_flight::function::{Extrap, Function, Interp};
+use rust_flight::lapack::dgetrf;
+use rust_flight::lsoda::LsodaSolver;
+use rust_flight::minpack::fsolve;
+use rust_flight::ode::{Status, blas_ddot, gemv_t};
+use rust_flight::pymath::PyPow;
 use serde_json::Value;
 
 fn golden() -> Value {
@@ -19,7 +19,11 @@ fn golden() -> Value {
 }
 
 fn floats(v: &Value) -> Vec<f64> {
-    v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect()
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap())
+        .collect()
 }
 
 /// Same input formula as `gen` in verify/make_golden.py.
@@ -29,7 +33,8 @@ fn input(rows: usize, cols: usize, seed: usize) -> Vec<Vec<f64>> {
             (0..cols)
                 .map(|j| {
                     let e = ((i * 3 + j * 5 + seed) % 7) as i32 - 3;
-                    (seed as f64 * 1.37 + i as f64 * 0.731 + j as f64 * 0.419).sin() * 10f64.pw(e as f64)
+                    (seed as f64 * 1.37 + i as f64 * 0.731 + j as f64 * 0.419).sin()
+                        * 10f64.pw(e as f64)
                 })
                 .collect()
         })
@@ -39,17 +44,27 @@ fn input(rows: usize, cols: usize, seed: usize) -> Vec<Vec<f64>> {
 fn assert_bits(what: &str, got: &[f64], want: &[f64]) {
     assert_eq!(got.len(), want.len(), "{what}: length");
     for (k, (g, w)) in got.iter().zip(want).enumerate() {
-        assert!(g.to_bits() == w.to_bits(), "{what}[{k}]: got {g:e}, want {w:e}");
+        assert!(
+            g.to_bits() == w.to_bits(),
+            "{what}[{k}]: got {g:e}, want {w:e}"
+        );
     }
 }
 
 #[test]
 fn gemv_t_matches_numpy_dot() {
     for case in golden()["gemv_t"].as_array().unwrap() {
-        let (n, m) = (case["n"].as_u64().unwrap() as usize, case["m"].as_u64().unwrap() as usize);
+        let (n, m) = (
+            case["n"].as_u64().unwrap() as usize,
+            case["m"].as_u64().unwrap() as usize,
+        );
         let a = input(n, m, n * 17 + m);
         let x = input(1, m, n + 3 * m).remove(0);
-        assert_bits(&format!("gemv_t n={n} m={m}"), &gemv_t(&a, &x), &floats(&case["y"]));
+        assert_bits(
+            &format!("gemv_t n={n} m={m}"),
+            &gemv_t(&a, &x),
+            &floats(&case["y"]),
+        );
     }
 }
 
@@ -59,8 +74,16 @@ fn ddot_matches_numpy() {
         let n = case["n"].as_u64().unwrap() as usize;
         let x = input(1, n, n).remove(0);
         let y = input(1, n, n + 100).remove(0);
-        assert_bits(&format!("ddot n={n}"), &[blas_ddot(&x, &y)], &[case["dot"].as_f64().unwrap()]);
-        assert_bits(&format!("norm n={n}"), &[blas_ddot(&x, &x).sqrt()], &[case["norm"].as_f64().unwrap()]);
+        assert_bits(
+            &format!("ddot n={n}"),
+            &[blas_ddot(&x, &y)],
+            &[case["dot"].as_f64().unwrap()],
+        );
+        assert_bits(
+            &format!("norm n={n}"),
+            &[blas_ddot(&x, &x).sqrt()],
+            &[case["norm"].as_f64().unwrap()],
+        );
     }
 }
 
@@ -73,7 +96,12 @@ fn dgetrf_matches_openblas() {
         let mut ipiv = vec![0i64; n];
         let info = dgetrf(n, &mut a, &mut ipiv);
         assert_eq!(info as i64, case["info"].as_i64().unwrap());
-        let want_piv: Vec<i64> = case["ipiv"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+        let want_piv: Vec<i64> = case["ipiv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect();
         assert_eq!(ipiv, want_piv, "dgetrf n={n}: pivots");
         assert_bits(&format!("dgetrf n={n}"), &a, &floats(&case["lu_colmajor"]));
     }
@@ -86,19 +114,37 @@ fn function_matches_rocketpy() {
     let qs = floats(&g["function_q"]);
     let ys: Vec<f64> = xs.iter().map(|x| (1.3 * x).sin() + 0.1 * x * x).collect();
     for case in g["function"].as_array().unwrap() {
-        let (interp, extrap) = (case["interp"].as_str().unwrap(), case["extrap"].as_str().unwrap());
+        let (interp, extrap) = (
+            case["interp"].as_str().unwrap(),
+            case["extrap"].as_str().unwrap(),
+        );
         let ex = match extrap {
             "constant" => Extrap::Constant,
             "natural" => Extrap::Natural,
             _ => Extrap::Zero,
         };
-        let f = Function::from_sorted(xs.clone(), ys.clone(), Some(Interp::parse(interp)), Some(ex));
+        let f = Function::from_sorted(
+            xs.clone(),
+            ys.clone(),
+            Some(Interp::parse(interp)),
+            Some(ex),
+        );
         let tag = format!("{interp}/{extrap}");
         let got: Vec<f64> = qs.iter().map(|&q| f.get(q)).collect();
         assert_bits(&format!("{tag} get"), &got, &floats(&case["get"]));
-        let got: Vec<f64> = qs[3..12].iter().map(|&q| f.differentiate(q, 1e-6, 1)).collect();
-        assert_bits(&format!("{tag} differentiate"), &got, &floats(&case["diff"]));
-        let got: Vec<f64> = [(0.0, 7.0), (0.5, 3.3), (1.0, 6.5)].iter().map(|&(a, b)| f.integral(a, b)).collect();
+        let got: Vec<f64> = qs[3..12]
+            .iter()
+            .map(|&q| f.differentiate(q, 1e-6, 1))
+            .collect();
+        assert_bits(
+            &format!("{tag} differentiate"),
+            &got,
+            &floats(&case["diff"]),
+        );
+        let got: Vec<f64> = [(0.0, 7.0), (0.5, 3.3), (1.0, 6.5)]
+            .iter()
+            .map(|&(a, b)| f.integral(a, b))
+            .collect();
         assert_bits(&format!("{tag} integral"), &got, &floats(&case["integral"]));
     }
 }
@@ -113,7 +159,16 @@ fn lsoda_robertson_matches_scipy() {
             3.0e7 * y[1] * y[1],
         ]
     };
-    let mut s = LsodaSolver::new(0.0, &[1.0, 0.0, 0.0], 1.0e3, f64::INFINITY, 0.0, 1e-6, &[1e-8, 1e-12, 1e-8], false);
+    let mut s = LsodaSolver::new(
+        0.0,
+        &[1.0, 0.0, 0.0],
+        1.0e3,
+        f64::INFINITY,
+        0.0,
+        1e-6,
+        &[1e-8, 1e-12, 1e-8],
+        false,
+    );
     let (mut ts, mut ys) = (vec![0.0], vec![vec![1.0, 0.0, 0.0]]);
     while s.status == Status::Running {
         s.step(&mut f, None);
@@ -126,7 +181,11 @@ fn lsoda_robertson_matches_scipy() {
         assert_bits(&format!("robertson y step {k}"), y, &floats(&want_y[k]));
     }
     let dense = s.dense_output();
-    assert_bits("robertson dense", &dense.eval(g["dense_t"].as_f64().unwrap()), &floats(&g["dense_y"]));
+    assert_bits(
+        "robertson dense",
+        &dense.eval(g["dense_t"].as_f64().unwrap()),
+        &floats(&g["dense_y"]),
+    );
 }
 
 #[test]
@@ -144,7 +203,11 @@ fn nose_bluffness_matches_rocketpy() {
             name: "Nose Cone".into(),
         };
         let nose = AeroSurface::from_config(&cfg, 0.0635);
-        assert_bits(&format!("{kind} bluffness {b} cpz"), &[nose.cpz], &[case["cpz"].as_f64().unwrap()]);
+        assert_bits(
+            &format!("{kind} bluffness {b} cpz"),
+            &[nose.cpz],
+            &[case["cpz"].as_f64().unwrap()],
+        );
     }
 }
 
@@ -172,12 +235,28 @@ fn free_form_fins_match_rocketpy() {
         };
         let fins = AeroSurface::from_config(&cfg, radius);
         let tag = format!("{} n={n}", case["shape"].as_str().unwrap());
-        assert_bits(&format!("{tag} cpz"), &[fins.cpz], &[case["cpz"].as_f64().unwrap()]);
+        assert_bits(
+            &format!("{tag} cpz"),
+            &[fins.cpz],
+            &[case["cpz"].as_f64().unwrap()],
+        );
         let roll = fins.roll.as_ref().unwrap();
         let sample = |f: &Function| machs.iter().map(|&m| f.get(m)).collect::<Vec<_>>();
-        assert_bits(&format!("{tag} clalpha"), &sample(&fins.clalpha), &floats(&case["clalpha"]));
-        assert_bits(&format!("{tag} clf_delta"), &sample(&roll.clf_delta), &floats(&case["clf_delta"]));
-        assert_bits(&format!("{tag} cld_omega"), &sample(&roll.cld_omega), &floats(&case["cld_omega"]));
+        assert_bits(
+            &format!("{tag} clalpha"),
+            &sample(&fins.clalpha),
+            &floats(&case["clalpha"]),
+        );
+        assert_bits(
+            &format!("{tag} clf_delta"),
+            &sample(&roll.clf_delta),
+            &floats(&case["clf_delta"]),
+        );
+        assert_bits(
+            &format!("{tag} cld_omega"),
+            &sample(&roll.cld_omega),
+            &floats(&case["cld_omega"]),
+        );
     }
 }
 
@@ -186,17 +265,34 @@ fn fsolve_matches_scipy() {
     type Problem = Box<dyn FnMut(&[f64]) -> Vec<f64>>;
     let g = golden();
     let problems: Vec<(&str, Problem, Vec<f64>)> = vec![
-        ("cosx", Box::new(|x: &[f64]| vec![x[0].cos() - x[0]]), vec![1.0]),
-        ("cubic", Box::new(|x: &[f64]| vec![x[0].pw(3.0) - 2.0]), vec![1.0]),
+        (
+            "cosx",
+            Box::new(|x: &[f64]| vec![x[0].cos() - x[0]]),
+            vec![1.0],
+        ),
+        (
+            "cubic",
+            Box::new(|x: &[f64]| vec![x[0].pw(3.0) - 2.0]),
+            vec![1.0],
+        ),
         (
             "sys2",
-            Box::new(|x: &[f64]| vec![x[0] + 0.5 * (x[0] - x[1]).pw(3.0) - 1.0, 0.5 * (x[1] - x[0]).pw(3.0) + x[1]]),
+            Box::new(|x: &[f64]| {
+                vec![
+                    x[0] + 0.5 * (x[0] - x[1]).pw(3.0) - 1.0,
+                    0.5 * (x[1] - x[0]).pw(3.0) + x[1],
+                ]
+            }),
             vec![0.0, 0.0],
         ),
         (
             "sys3",
             Box::new(|x: &[f64]| {
-                vec![x[0].pw(2.0) + x[1].pw(2.0) + x[2].pw(2.0) - 3.0, x[0] * x[1] - x[2], x[0].sin() + x[2] - 1.0]
+                vec![
+                    x[0].pw(2.0) + x[1].pw(2.0) + x[2].pw(2.0) - 3.0,
+                    x[0] * x[1] - x[2],
+                    x[0].sin() + x[2] - 1.0,
+                ]
             }),
             vec![0.5, 1.5, 0.3],
         ),

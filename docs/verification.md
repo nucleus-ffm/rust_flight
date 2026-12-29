@@ -1,4 +1,4 @@
-# Verification of rocketpy_rs against RocketPy 1.13.0
+# Verification of Rust flight against RocketPy 1.13.0
 
 **Result:** for all 16 scenarios × 4 ODE solvers (64 flights), the Rust port reproduces
 RocketPy **bit for bit**: the same integration steps, every state component at every step,
@@ -18,7 +18,7 @@ Rust 2024 edition (release build). Hardware: Intel Core i7-10510U (laptop, 4 cor
 ## Method
 
 1. **Shared scenarios.** `scenarios/*.json` describe environment, motor, rocket and flight.
-   `verify/run_rocketpy.py` builds each with real RocketPy; `src/bin/verify_rs.rs` builds
+   `verify/run_rocketpy.py` builds each with real RocketPy; `src/bin/rust_flight.rs` builds
    the same scenario with the Rust port. Both write the same JSON fields.
 2. **Component checks.** Before any flight is compared, these are sampled on dense grids
    and compared: atmosphere (pressure, temperature, density, speed of sound, viscosity,
@@ -76,8 +76,8 @@ Reproduce: `cargo build --release && cargo test --release && .venv/bin/python ve
 | `generic_surfaces` | `GenericSurface` and `LinearGenericSurface` (forcing and damping derivatives), skipped in the Barrowman CP |
 
 All use a drogue + main parachute pair with lag (apogee/height triggers unless noted) and
-rail buttons; the first eight use the Cesaroni M1670 thrust curve, the last two synthetic
-thrust/airfoil data (`data/`).
+rail buttons. Every scenario except `hybrid_airfoil` and `liquid_three_tanks` uses the
+Cesaroni M1670 thrust curve; those two use synthetic thrust/airfoil data from `data/`.
 
 ## Results
 
@@ -146,7 +146,7 @@ schedules. Steps per solver:
 `calisto_airbrakes_nodes` forces a time node every 0.1 s (controller) / 0.05 s (parachutes)
 with `time_overshoot = False`, so the solver has to stop at every node (hence the larger
 count). The RK23 runs of the air-brake scenarios also reproduce RocketPy's known
-parachutes-on-rail behaviour (`KNOWN_ROCKETPY_BUGS.md` #14), down to the 116 m apogee.
+parachutes-on-rail behaviour (`known-rocketpy-bugs.md` #14), down to the 116 m apogee.
 
 ### Why the default-BLAS reference differs, and why that is RocketPy's limit
 
@@ -158,7 +158,7 @@ reaches 9.3e-4 relative (max dynamic pressure, `freeform_bluff_triggers` with DO
 
 The main amplifier is `Flight.u_dot_generalized`, which takes the second derivative of the
 CoM position with a finite difference (`differentiate(t, order=2)`, dx = 1e-6). This
-multiplies 1-ulp rounding differences by about 1e12 (see `KNOWN_ROCKETPY_BUGS.md` #2).
+multiplies 1-ulp rounding differences by about 1e12 (see `known-rocketpy-bugs.md` #2).
 FMA vs non-FMA `ddot`/`dgemv` in `np.linalg.norm`, `np.dot` and LAPACK produce exactly
 such 1-ulp differences. They then change step-size decisions, so the default-kernel runs
 take different step sequences (e.g. 1254 vs 1023 LSODA steps for `calisto_solid`) and can shift parachute events by a
@@ -192,7 +192,7 @@ operation order of everything underneath. The main points (details in code comme
   `'linear'`, ...) are applied exactly where RocketPy applies them; the in-place `y_array`
   edits for nearly empty tanks are reproduced.
 - Hybrid motors: `add_tank` re-solves the grain ODE with `total - liquid` mass flow, and
-  `propellant_initial_mass` is cached while the first tank is added (KNOWN_ROCKETPY_BUGS.md
+  `propellant_initial_mass` is cached while the first tank is added (known-rocketpy-bugs.md
   #13); the converter records how many tanks were attached at that moment.
 - Performance shortcuts never change a bit: e.g. `x**2`, `x**3`, `x**0.5` and small integer
   powers use a certified fast path that returns the exact libm `pow` result (checked against
@@ -220,7 +220,7 @@ RocketPy `Flight` (LSODA, `OPENBLAS_CORETYPE=Prescott`). Reproduce with
 | Hyacinth/rocketpy/final_sim.py | HybridMotor (spline thrust CSV), lambda outflow, NACA airfoil fins | 494 of 494 | bit-identical | 2974.0 m |
 
 The Hyacinth scripts need one change to run with RocketPy 1.13 at all: their drag curves
-are `pathlib.Path` objects, which RocketPy rejects (KNOWN_ROCKETPY_BUGS.md #15); the runner
+are `pathlib.Path` objects, which RocketPy rejects (known-rocketpy-bugs.md #15); the runner
 wraps them in `str()`. All four hybrid scripts are affected by RocketPy bug #13 (the
 pressurant mass is missing from the initial propellant mass): with
 `corrections = "all"` their apogees change by +6 m to +31 m.
@@ -247,8 +247,8 @@ Run time, Calisto with 21 dispersed inputs (`verify/bench_montecarlo.py`; Rocket
 |---|---|---|---|---|---|---|
 | RocketPy `MonteCarlo` | 1 | 40 | 239.2 s | 5979 ms | 4620.2 m | 99.3 m |
 | RocketPy `MonteCarlo` (`parallel=True`) | 8 | 40 | 70.3 s | 1757 ms | 4601.6 m | 103.8 m |
-| rocketpy_rs `montecarlo` | 1 | 1000 | 20.9 s | 20.9 ms | 4615.8 m | 104.5 m |
-| rocketpy_rs `montecarlo` | 8 | 1000 | 5.0 s | 5.0 ms | 4615.8 m | 104.5 m |
+| rust_flight `montecarlo` | 1 | 1000 | 20.9 s | 20.9 ms | 4615.8 m | 104.5 m |
+| rust_flight `montecarlo` | 8 | 1000 | 5.0 s | 5.0 ms | 4615.8 m | 104.5 m |
 
 About 290× faster single-threaded and 350× faster in parallel; 1000 flights take 5 s.
 

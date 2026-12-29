@@ -3,13 +3,13 @@
 //!
 //! Run: cargo run --release --example quickstart
 
-use rocketpy_rs::aero::SurfaceConfig;
-use rocketpy_rs::environment::{Environment, EnvironmentConfig};
-use rocketpy_rs::flight::{Flight, FlightConfig};
-use rocketpy_rs::function::Interp;
-use rocketpy_rs::motor::{Motor, MotorConfig, MotorKind, ThrustSource};
-use rocketpy_rs::ode::Method;
-use rocketpy_rs::rocket::{DragSource, Parachute, Rocket, RocketConfig, Trigger};
+use rust_flight::aero::SurfaceConfig;
+use rust_flight::environment::{Environment, EnvironmentConfig};
+use rust_flight::flight::{Flight, FlightConfig};
+use rust_flight::function::Interp;
+use rust_flight::motor::{Motor, MotorConfig, MotorKind, ThrustSource};
+use rust_flight::ode::Method;
+use rust_flight::rocket::{DragSource, Parachute, Rocket, RocketConfig, Trigger};
 
 fn main() {
     // Environment: ISA standard atmosphere, Somigliana gravity (the defaults).
@@ -90,8 +90,28 @@ fn main() {
         name: "Tail".into(),
     });
     // name, cd_s, trigger, sampling_rate, lag, radius, height, porosity, drag_coefficient
-    rocket.add_parachute(Parachute::new("Main", 10.0, Trigger::Height(800.0), 105.0, 1.5, None, None, 0.0432, 1.4));
-    rocket.add_parachute(Parachute::new("Drogue", 1.0, Trigger::Apogee, 105.0, 1.5, None, None, 0.0432, 1.4));
+    rocket.add_parachute(Parachute::new(
+        "Main",
+        10.0,
+        Trigger::Height(800.0),
+        105.0,
+        1.5,
+        None,
+        None,
+        0.0432,
+        1.4,
+    ));
+    rocket.add_parachute(Parachute::new(
+        "Drogue",
+        1.0,
+        Trigger::Apogee,
+        105.0,
+        1.5,
+        None,
+        None,
+        0.0432,
+        1.4,
+    ));
 
     let flight = Flight::new(
         &rocket,
@@ -105,12 +125,27 @@ fn main() {
         },
     );
 
-    println!("static margin at t=0     {:.3} cal", rocket.static_margin.get(0.0));
-    println!("out-of-rail velocity     {:.3} m/s", flight.out_of_rail_velocity());
-    println!("apogee (ASL)             {:.2} m at t = {:.3} s", flight.apogee, flight.apogee_time);
+    println!(
+        "static margin at t=0     {:.3} cal",
+        rocket.static_margin.get(0.0)
+    );
+    println!(
+        "out-of-rail velocity     {:.3} m/s",
+        flight.out_of_rail_velocity()
+    );
+    println!(
+        "apogee (ASL)             {:.2} m at t = {:.3} s",
+        flight.apogee, flight.apogee_time
+    );
     println!("max Mach number          {:.4}", flight.max_mach_number());
-    println!("impact point (x, y)      ({:.2}, {:.2}) m at t = {:.2} s", flight.x_impact, flight.y_impact, flight.t_final);
+    println!(
+        "impact point (x, y)      ({:.2}, {:.2}) m at t = {:.2} s",
+        flight.x_impact, flight.y_impact, flight.t_final
+    );
     for (t, i) in &flight.parachute_events {
-        println!("parachute {:<8}       deployed at t = {:.3} s", rocket.parachutes[*i].name, t);
+        println!(
+            "parachute {:<8}       deployed at t = {:.3} s",
+            rocket.parachutes[*i].name, t
+        );
     }
 }

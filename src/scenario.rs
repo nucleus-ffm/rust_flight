@@ -1,22 +1,24 @@
 //! Builds environment, motor, rocket and flight from the shared scenario
 //! JSON format (the same files are consumed by `verify/run_rocketpy.py`).
 
-use crate::aero::{
-    Airfoil, GenericCoefficients, LinearGenericCoefficients, SurfaceConfig,
-};
+use crate::aero::{Airfoil, GenericCoefficients, LinearGenericCoefficients, SurfaceConfig};
 use crate::control::{AirBrakes, Coeff2, Coeff7, Controller};
 use crate::corrections::Corrections;
-use crate::environment::{Atmosphere, Datum, Environment, EnvironmentConfig, Gravity, ProfileSource};
+use crate::environment::{
+    Atmosphere, Datum, Environment, EnvironmentConfig, Gravity, ProfileSource,
+};
 use crate::flight::{EquationsOfMotion, FlightConfig};
 use crate::function::{Extrap, Interp};
 use crate::motor::{Grains, Motor, MotorConfig, MotorKind, PositionedTank, ThrustSource};
 use crate::ode::Method;
-use crate::tank::{GeometryConfig, TankConfig, TankInput, TankKind};
 use crate::rocket::{DragSource, Parachute, Rocket, RocketConfig, Trigger};
+use crate::tank::{GeometryConfig, TankConfig, TankInput, TankKind};
 use serde_json::Value;
 
 fn f(v: &Value, key: &str) -> f64 {
-    v.get(key).and_then(Value::as_f64).unwrap_or_else(|| panic!("missing number '{key}'"))
+    v.get(key)
+        .and_then(Value::as_f64)
+        .unwrap_or_else(|| panic!("missing number '{key}'"))
 }
 
 fn f_or(v: &Value, key: &str, default: f64) -> f64 {
@@ -59,7 +61,11 @@ pub fn environment_config(spec: &Value) -> EnvironmentConfig {
         Some(other) => panic!("unsupported gravity: {other}"),
     };
     let atm = spec.get("atmosphere");
-    let atmosphere = match atm.and_then(|a| a.get("type")).and_then(Value::as_str).unwrap_or("standard_atmosphere") {
+    let atmosphere = match atm
+        .and_then(|a| a.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or("standard_atmosphere")
+    {
         "standard_atmosphere" => Atmosphere::Standard,
         "custom_atmosphere" => {
             let a = atm.unwrap();
@@ -87,7 +93,9 @@ fn burn_time(v: Option<&Value>) -> Option<(f64, f64)> {
     match v {
         None | Some(Value::Null) => None,
         Some(Value::Number(n)) => Some((0.0, n.as_f64().unwrap())),
-        Some(Value::Array(a)) if a.len() == 2 => Some((a[0].as_f64().unwrap(), a[1].as_f64().unwrap())),
+        Some(Value::Array(a)) if a.len() == 2 => {
+            Some((a[0].as_f64().unwrap(), a[1].as_f64().unwrap()))
+        }
         Some(Value::Array(a)) if a.len() == 1 => Some((0.0, a[0].as_f64().unwrap())),
         Some(other) => panic!("unsupported burn_time {other}"),
     }
@@ -108,9 +116,14 @@ pub fn tank_config(spec: &Value) -> TankConfig {
         "cylindrical" => GeometryConfig::Cylindrical {
             radius: f(g, "radius"),
             height: f(g, "height"),
-            spherical_caps: g.get("spherical_caps").and_then(Value::as_bool).unwrap_or(false),
+            spherical_caps: g
+                .get("spherical_caps")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         },
-        "spherical" => GeometryConfig::Spherical { radius: f(g, "radius") },
+        "spherical" => GeometryConfig::Spherical {
+            radius: f(g, "radius"),
+        },
         other => panic!("unsupported tank geometry {other}"),
     };
     let flux_time = match &spec["flux_time"] {
@@ -127,9 +140,16 @@ pub fn tank_config(spec: &Value) -> TankConfig {
             liquid_mass_flow_rate_out: tank_input(&spec["liquid_mass_flow_rate_out"]),
             gas_mass_flow_rate_out: tank_input(&spec["gas_mass_flow_rate_out"]),
         },
-        "mass" => TankKind::Mass { liquid_mass: tank_input(&spec["liquid_mass"]), gas_mass: tank_input(&spec["gas_mass"]) },
-        "level" => TankKind::Level { liquid_height: tank_input(&spec["liquid_height"]) },
-        "ullage" => TankKind::Ullage { ullage: tank_input(&spec["ullage"]) },
+        "mass" => TankKind::Mass {
+            liquid_mass: tank_input(&spec["liquid_mass"]),
+            gas_mass: tank_input(&spec["gas_mass"]),
+        },
+        "level" => TankKind::Level {
+            liquid_height: tank_input(&spec["liquid_height"]),
+        },
+        "ullage" => TankKind::Ullage {
+            ullage: tank_input(&spec["ullage"]),
+        },
         other => panic!("unsupported tank type {other}"),
     };
     let discretize = match spec.get("discretize") {
@@ -147,7 +167,10 @@ pub fn tank_config(spec: &Value) -> TankConfig {
         liquid_density: f(spec, "liquid_density"),
         gas_density: f(spec, "gas_density"),
         discretize,
-        inputs_discretized: spec.get("inputs_discretized").and_then(Value::as_bool).unwrap_or(false),
+        inputs_discretized: spec
+            .get("inputs_discretized")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         kind,
     }
 }
@@ -161,7 +184,10 @@ pub fn motor_config(spec: &Value) -> MotorConfig {
         // RocketPy's final (already discretized and clipped) thrust curve
         t @ Value::Object(_) if t.get("final").and_then(Value::as_bool).unwrap_or(false) => {
             let (interp, _) = table_methods(t, Interp::Linear, Extrap::Zero);
-            ThrustSource::Final { points: points(&t["points"]), interp }
+            ThrustSource::Final {
+                points: points(&t["points"]),
+                interp,
+            }
         }
         t @ Value::Object(_) => ThrustSource::Points(points(&t["points"])),
         other => panic!("unsupported thrust_source {other}"),
@@ -175,16 +201,33 @@ pub fn motor_config(spec: &Value) -> MotorConfig {
         grain_separation: f(spec, "grain_separation"),
         grains_center_of_mass_position: f(spec, "grains_center_of_mass_position"),
         throat_radius: f_or(spec, "throat_radius", 0.01),
-        only_radial_burn: spec.get("only_radial_burn").and_then(Value::as_bool).unwrap_or(radial_default),
+        only_radial_burn: spec
+            .get("only_radial_burn")
+            .and_then(Value::as_bool)
+            .unwrap_or(radial_default),
     };
     let tanks = || -> Vec<PositionedTank> {
         spec.get("tanks")
             .and_then(Value::as_array)
-            .map(|a| a.iter().map(|t| PositionedTank { tank: tank_config(&t["tank"]), position: f(t, "position") }).collect())
+            .map(|a| {
+                a.iter()
+                    .map(|t| PositionedTank {
+                        tank: tank_config(&t["tank"]),
+                        position: f(t, "position"),
+                    })
+                    .collect()
+            })
             .unwrap_or_default()
     };
-    let initial_mass_tank_count = spec.get("initial_mass_tank_count").and_then(Value::as_u64).map(|v| v as usize);
-    let csys = match s_or(spec, "coordinate_system_orientation", "nozzle_to_combustion_chamber") {
+    let initial_mass_tank_count = spec
+        .get("initial_mass_tank_count")
+        .and_then(Value::as_u64)
+        .map(|v| v as usize);
+    let csys = match s_or(
+        spec,
+        "coordinate_system_orientation",
+        "nozzle_to_combustion_chamber",
+    ) {
         "nozzle_to_combustion_chamber" => 1.0,
         "combustion_chamber_to_nozzle" => -1.0,
         other => panic!("invalid motor orientation {other}"),
@@ -194,7 +237,11 @@ pub fn motor_config(spec: &Value) -> MotorConfig {
         .and_then(Value::as_array)
         .map(|a| a.iter().map(|v| v.as_f64().unwrap()).collect())
         .unwrap_or_else(|| vec![0.0, 0.0, 0.0]);
-    let kind = match spec.get("type").and_then(Value::as_str).expect("motor type") {
+    let kind = match spec
+        .get("type")
+        .and_then(Value::as_str)
+        .expect("motor type")
+    {
         "generic" => MotorKind::Generic {
             chamber_radius: f(spec, "chamber_radius"),
             chamber_height: f(spec, "chamber_height"),
@@ -210,16 +257,30 @@ pub fn motor_config(spec: &Value) -> MotorConfig {
             grain_separation: f(spec, "grain_separation"),
             grains_center_of_mass_position: f(spec, "grains_center_of_mass_position"),
             throat_radius: f_or(spec, "throat_radius", 0.01),
-            only_radial_burn: spec.get("only_radial_burn").and_then(Value::as_bool).unwrap_or(false),
+            only_radial_burn: spec
+                .get("only_radial_burn")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         },
-        "liquid" => MotorKind::Liquid { tanks: tanks(), initial_mass_tank_count },
-        "hybrid" => MotorKind::Hybrid { grains: grains(true), tanks: tanks(), initial_mass_tank_count },
+        "liquid" => MotorKind::Liquid {
+            tanks: tanks(),
+            initial_mass_tank_count,
+        },
+        "hybrid" => MotorKind::Hybrid {
+            grains: grains(true),
+            tanks: tanks(),
+            initial_mass_tank_count,
+        },
         other => panic!("unsupported motor type {other}"),
     };
     let is_generic = matches!(kind, MotorKind::Generic { .. });
     MotorConfig {
         thrust_source,
-        dry_mass: if is_generic { Some(f_or(spec, "dry_mass", 0.0)) } else { opt_f(spec, "dry_mass") },
+        dry_mass: if is_generic {
+            Some(f_or(spec, "dry_mass", 0.0))
+        } else {
+            opt_f(spec, "dry_mass")
+        },
         dry_inertia,
         nozzle_radius: f(spec, "nozzle_radius"),
         center_of_dry_mass_position: opt_f(spec, "center_of_dry_mass_position"),
@@ -239,7 +300,11 @@ fn drag(v: &Value) -> DragSource {
         arr @ Value::Array(_) => DragSource::Points(points(arr)),
         t @ Value::Object(_) => {
             let (interp, extrap) = table_methods(t, Interp::Spline, Extrap::Constant);
-            DragSource::Table { points: points(&t["points"]), interp, extrap }
+            DragSource::Table {
+                points: points(&t["points"]),
+                interp,
+                extrap,
+            }
         }
         other => panic!("unsupported drag input {other}"),
     }
@@ -250,9 +315,15 @@ fn coeff2(v: &Value) -> Coeff2 {
     match v {
         Value::Number(n) => Coeff2::Constant(n.as_f64().unwrap()),
         t @ Value::Object(_) => {
-            let a = t["linear"].as_array().unwrap_or_else(|| panic!("air-brake curve: expected {{linear: [a0, a1, a2]}}"));
+            let a = t["linear"]
+                .as_array()
+                .unwrap_or_else(|| panic!("air-brake curve: expected {{linear: [a0, a1, a2]}}"));
             assert_eq!(a.len(), 3, "air-brake linear curve needs 3 coefficients");
-            Coeff2::Linear([a[0].as_f64().unwrap(), a[1].as_f64().unwrap(), a[2].as_f64().unwrap()])
+            Coeff2::Linear([
+                a[0].as_f64().unwrap(),
+                a[1].as_f64().unwrap(),
+                a[2].as_f64().unwrap(),
+            ])
         }
         other => panic!("unsupported air-brake drag coefficient curve {other}"),
     }
@@ -264,7 +335,9 @@ fn coeff7(v: &Value) -> Coeff7 {
     match v {
         Value::Number(n) => Coeff7::Constant(n.as_f64().unwrap()),
         t @ Value::Object(_) => {
-            let a = t["linear"].as_array().unwrap_or_else(|| panic!("coefficient: expected {{linear: [a0, ..., a7]}}"));
+            let a = t["linear"]
+                .as_array()
+                .unwrap_or_else(|| panic!("coefficient: expected {{linear: [a0, ..., a7]}}"));
             assert_eq!(a.len(), 8, "linear coefficient needs 8 values");
             let mut c = [0.0; 8];
             for (i, x) in a.iter().enumerate() {
@@ -353,7 +426,10 @@ fn surface(v: &Value) -> SurfaceConfig {
             other => panic!("unsupported airfoil source {other}"),
         };
         let unit = a.get(1).and_then(Value::as_str).unwrap_or("radians");
-        Airfoil { points: pts, degrees: unit == "degrees" }
+        Airfoil {
+            points: pts,
+            degrees: unit == "degrees",
+        }
     });
     match v.get("type").and_then(Value::as_str).expect("surface type") {
         "nose" => {
@@ -442,7 +518,12 @@ pub fn build_rocket_with(spec: &Value, motor: Motor, corr: Corrections) -> Rocke
     let cfg = RocketConfig {
         radius: f(spec, "radius"),
         mass: f(spec, "mass"),
-        inertia: spec["inertia"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect(),
+        inertia: spec["inertia"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect(),
         power_off_drag: drag(&spec["power_off_drag"]),
         power_on_drag: drag(&spec["power_on_drag"]),
         center_of_mass_without_motor: f(spec, "center_of_mass_without_motor"),
@@ -490,13 +571,19 @@ pub fn build_rocket_with(spec: &Value, motor: Motor, corr: Corrections) -> Rocke
                 coeff2(&b["drag_coefficient_curve"]),
                 opt_f(b, "reference_area"),
                 b.get("clamp").and_then(Value::as_bool).unwrap_or(true),
-                b.get("override_rocket_drag").and_then(Value::as_bool).unwrap_or(false),
+                b.get("override_rocket_drag")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 f_or(b, "deployment_level", 0.0),
             );
             rocket.add_air_brakes(air_brakes, controller(&b["controller"]));
         }
     }
-    let pair = |key: &str| spec.get(key).and_then(Value::as_array).map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap()));
+    let pair = |key: &str| {
+        spec.get(key)
+            .and_then(Value::as_array)
+            .map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap()))
+    };
     if let Some((x, y)) = pair("cm_eccentricity") {
         rocket.add_cm_eccentricity(x, y);
     }
@@ -514,7 +601,11 @@ fn center_of_pressure(v: &Value) -> [f64; 3] {
         None | Some(Value::Null) => [0.0, 0.0, 0.0],
         Some(a) => {
             let a = a.as_array().expect("center_of_pressure must be [x, y, z]");
-            [a[0].as_f64().unwrap(), a[1].as_f64().unwrap(), a[2].as_f64().unwrap()]
+            [
+                a[0].as_f64().unwrap(),
+                a[1].as_f64().unwrap(),
+                a[2].as_f64().unwrap(),
+            ]
         }
     }
 }
@@ -523,7 +614,11 @@ fn center_of_pressure(v: &Value) -> [f64; 3] {
 /// type has a twin in `verify/run_rocketpy.py::custom_trigger` with the same
 /// Python signature, so the RocketPy wrapper passes the same arguments.
 fn custom_trigger(spec: &Value) -> Trigger {
-    match spec.get("type").and_then(Value::as_str).expect("custom trigger type") {
+    match spec
+        .get("type")
+        .and_then(Value::as_str)
+        .expect("custom trigger type")
+    {
         // def trigger(p, h, y): return y[5] < vz and h < height
         "descent_rate" => {
             let (vz, height) = (f(spec, "vz"), f(spec, "height"));
@@ -537,7 +632,9 @@ fn custom_trigger(spec: &Value) -> Trigger {
         // def trigger(p, h, y, u_dot): return y[5] < 0 and u_dot[5] > az
         "acceleration" => {
             let az = f(spec, "az");
-            Trigger::custom(true, move |i| i.state[5] < 0.0 && i.u_dot.expect("u_dot")[5] > az)
+            Trigger::custom(true, move |i| {
+                i.state[5] < 0.0 && i.u_dot.expect("u_dot")[5] > az
+            })
         }
         other => panic!("unsupported custom trigger type {other}"),
     }
@@ -553,13 +650,22 @@ pub fn flight_config(spec: &Value, solver: Method) -> FlightConfig {
             .get("initial_solution")
             .and_then(Value::as_array)
             .map(|a| a.iter().map(|v| v.as_f64().unwrap()).collect()),
-        terminate_on_apogee: spec.get("terminate_on_apogee").and_then(Value::as_bool).unwrap_or(false),
+        terminate_on_apogee: spec
+            .get("terminate_on_apogee")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         max_time: f_or(spec, "max_time", d.max_time),
         max_time_step: f_or(spec, "max_time_step", f64::INFINITY),
         min_time_step: f_or(spec, "min_time_step", 0.0),
         rtol: f_or(spec, "rtol", d.rtol),
-        atol: spec.get("atol").and_then(Value::as_array).map(|a| a.iter().map(|v| v.as_f64().unwrap()).collect()),
-        time_overshoot: spec.get("time_overshoot").and_then(Value::as_bool).unwrap_or(true),
+        atol: spec
+            .get("atol")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().map(|v| v.as_f64().unwrap()).collect()),
+        time_overshoot: spec
+            .get("time_overshoot")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
         equations_of_motion: match s_or(spec, "equations_of_motion", "standard") {
             "solid_propulsion" => EquationsOfMotion::SolidPropulsion,
             _ => EquationsOfMotion::Standard,
@@ -581,7 +687,8 @@ pub struct Scenario {
 pub fn parse(path: &str) -> Value {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
     if path.to_lowercase().ends_with(".toml") {
-        let t: toml::Value = toml::from_str(&text).unwrap_or_else(|e| panic!("invalid scenario TOML {path}: {e}"));
+        let t: toml::Value =
+            toml::from_str(&text).unwrap_or_else(|e| panic!("invalid scenario TOML {path}: {e}"));
         serde_json::to_value(t).expect("TOML to JSON")
     } else {
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("invalid scenario JSON {path}: {e}"))
@@ -591,8 +698,16 @@ pub fn parse(path: &str) -> Value {
 /// `(interpolation, extrapolation)` of a data table (`{points = [...],
 /// interpolation = "linear", extrapolation = "constant"}`).
 fn table_methods(v: &Value, interp: Interp, extrap: Extrap) -> (Interp, Extrap) {
-    let i = v.get("interpolation").and_then(Value::as_str).map(Interp::parse).unwrap_or(interp);
-    let e = v.get("extrapolation").and_then(Value::as_str).map(Extrap::parse).unwrap_or(extrap);
+    let i = v
+        .get("interpolation")
+        .and_then(Value::as_str)
+        .map(Interp::parse)
+        .unwrap_or(interp);
+    let e = v
+        .get("extrapolation")
+        .and_then(Value::as_str)
+        .map(Extrap::parse)
+        .unwrap_or(extrap);
     (i, e)
 }
 
@@ -611,5 +726,10 @@ pub fn from_value(v: Value) -> Scenario {
     if let Some(c) = v.get("corrections") {
         flight_spec["corrections"] = c.clone();
     }
-    Scenario { name: v["name"].as_str().unwrap_or("scenario").to_string(), env, rocket, flight_spec }
+    Scenario {
+        name: v["name"].as_str().unwrap_or("scenario").to_string(),
+        env,
+        rocket,
+        flight_spec,
+    }
 }

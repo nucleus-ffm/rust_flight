@@ -1,4 +1,4 @@
-//! Monte Carlo dispersion analysis of a scenario (see rocketpy_rs::montecarlo).
+//! Monte Carlo dispersion analysis of a scenario (see rust_flight::montecarlo).
 //!
 //! Usage: montecarlo SCENARIO [--runs N] [--seed S] [--threads T] [--solver NAME]
 //!                    [--corrections all|FLAG,...] [--csv OUT.csv] [--dump RUN OUT.json]
@@ -8,9 +8,9 @@
 //! `--dump RUN OUT.json` writes the sampled scenario of one run (to re-run it
 //! with RocketPy: verify/run_rocketpy.py OUT.json SOLVER).
 
-use rocketpy_rs::montecarlo::{ellipse, run, sample_scenario, stats, McConfig, OUTPUTS};
-use rocketpy_rs::ode::Method;
-use rocketpy_rs::scenario;
+use rust_flight::montecarlo::{McConfig, OUTPUTS, ellipse, run, sample_scenario, stats};
+use rust_flight::ode::Method;
+use rust_flight::scenario;
 use serde_json::Value;
 use std::io::Write;
 use std::time::Instant;
@@ -18,12 +18,21 @@ use std::time::Instant;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        eprintln!("usage: montecarlo SCENARIO [--runs N] [--seed S] [--threads T] [--solver NAME] [--corrections all|FLAG,...] [--csv OUT.csv] [--dump RUN OUT.json]");
+        eprintln!(
+            "usage: montecarlo SCENARIO [--runs N] [--seed S] [--threads T] [--solver NAME] [--corrections all|FLAG,...] [--csv OUT.csv] [--dump RUN OUT.json]"
+        );
         std::process::exit(2);
     }
-    let opt = |name: &str| args.iter().position(|a| a == name).map(|i| args[i + 1].clone());
+    let opt = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .map(|i| args[i + 1].clone())
+    };
     let base = scenario::parse(&args[1]);
-    let mut cfg = McConfig::from_value(base.get("montecarlo").expect("scenario has no `montecarlo` section"));
+    let mut cfg = McConfig::from_value(
+        base.get("montecarlo")
+            .expect("scenario has no `montecarlo` section"),
+    );
     if let Some(n) = opt("--runs") {
         cfg.runs = n.parse().expect("--runs");
     }
@@ -37,13 +46,20 @@ fn main() {
         println!("wrote run {run_idx} to {}", args[i + 2]);
         return;
     }
-    let threads: usize = opt("--threads").map(|t| t.parse().expect("--threads")).unwrap_or(0);
-    let solver = opt("--solver").map(|s| Method::parse(&s).unwrap_or_else(|| panic!("unknown solver {s}")));
+    let threads: usize = opt("--threads")
+        .map(|t| t.parse().expect("--threads"))
+        .unwrap_or(0);
+    let solver =
+        opt("--solver").map(|s| Method::parse(&s).unwrap_or_else(|| panic!("unknown solver {s}")));
     let corrections = opt("--corrections").map(|c| {
         if c == "all" || c == "rocketpy" {
             Value::from(c)
         } else {
-            Value::Object(c.split(',').map(|f| (f.to_string(), Value::Bool(true))).collect())
+            Value::Object(
+                c.split(',')
+                    .map(|f| (f.to_string(), Value::Bool(true)))
+                    .collect(),
+            )
         }
     });
     // check the configuration (paths, scalable values) before starting
@@ -54,9 +70,18 @@ fn main() {
     let t0 = Instant::now();
     let results = run(&base, &cfg, threads, solver, corrections.as_ref());
     let wall = t0.elapsed().as_secs_f64();
-    let ok: Vec<_> = results.iter().filter_map(|r| r.outputs.as_ref().ok().map(|o| (r, o))).collect();
+    let ok: Vec<_> = results
+        .iter()
+        .filter_map(|r| r.outputs.as_ref().ok().map(|o| (r, o)))
+        .collect();
     let failed: Vec<_> = results.iter().filter(|r| r.outputs.is_err()).collect();
-    let used_threads = if threads == 0 { std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) } else { threads };
+    let used_threads = if threads == 0 {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+    } else {
+        threads
+    };
     println!(
         "{}: {} runs in {:.2} s ({:.1} ms per run, {} threads), {} failed",
         base["name"].as_str().unwrap_or("scenario"),
@@ -67,12 +92,19 @@ fn main() {
         failed.len()
     );
     for r in failed.iter().take(5) {
-        println!("  run {} failed: {}", r.run, r.outputs.as_ref().unwrap_err());
+        println!(
+            "  run {} failed: {}",
+            r.run,
+            r.outputs.as_ref().unwrap_err()
+        );
     }
     if ok.is_empty() {
         return;
     }
-    println!("{:<30} {:>12} {:>11} {:>12} {:>12} {:>12} {:>12} {:>12}", "output", "mean", "std", "min", "p5", "median", "p95", "max");
+    println!(
+        "{:<30} {:>12} {:>11} {:>12} {:>12} {:>12} {:>12} {:>12}",
+        "output", "mean", "std", "min", "p5", "median", "p95", "max"
+    );
     for (k, name) in OUTPUTS.iter().enumerate() {
         let vals: Vec<f64> = ok.iter().map(|(_, o)| o[k]).collect();
         let s = stats(&vals);
@@ -84,7 +116,9 @@ fn main() {
     let xs: Vec<f64> = ok.iter().map(|(_, o)| o[5]).collect();
     let ys: Vec<f64> = ok.iter().map(|(_, o)| o[6]).collect();
     let (mx, my, a, b, ang) = ellipse(&xs, &ys);
-    println!("impact point: mean ({mx:.1}, {my:.1}) m, 1-sigma ellipse {a:.1} x {b:.1} m, major axis at {ang:.1} deg from +x (east)");
+    println!(
+        "impact point: mean ({mx:.1}, {my:.1}) m, 1-sigma ellipse {a:.1} x {b:.1} m, major axis at {ang:.1} deg from +x (east)"
+    );
 
     if let Some(path) = opt("--csv") {
         let mut f = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
@@ -100,7 +134,13 @@ fn main() {
             match &r.outputs {
                 Ok(o) => {
                     row.extend(o.iter().map(|v| format!("{v:?}")));
-                    row.push(r.events.iter().map(|(t, n)| format!("{n}@{t:?}")).collect::<Vec<_>>().join(";"));
+                    row.push(
+                        r.events
+                            .iter()
+                            .map(|(t, n)| format!("{n}@{t:?}"))
+                            .collect::<Vec<_>>()
+                            .join(";"),
+                    );
                     row.push(String::new());
                 }
                 Err(e) => {

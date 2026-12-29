@@ -1,6 +1,11 @@
 # RocketPy → Rust port: plan
 
-Target: a Rust library (`rocketpy-rs`) that reproduces **RocketPy 1.13.0** 6-DOF
+> **Historical document.** This was the original plan for the port. It is kept
+> for context and is not a current specification; see [status.md](../status.md)
+> for the present state and [architecture.md](../architecture.md) for the
+> implemented design.
+
+Target: a Rust library (`rust_flight`) that reproduces **RocketPy 1.13.0** 6-DOF
 trajectory simulations, with results verified against the real RocketPy.
 
 ## Scope
@@ -41,7 +46,7 @@ Stretch goals are listed at the end.
 1. **Shared scenario files** (`scenarios/*.json`) describe environment, motor, rocket
    and flight settings. A Python harness (`verify/run_rocketpy.py`) builds the
    scenario with real RocketPy and dumps reference results to JSON; a Rust binary
-   (`verify_rs`) builds the identical scenario and dumps the same fields.
+   (`rust_flight`) builds the identical scenario and dumps the same fields.
    `verify/compare.py` diffs them with explicit tolerances.
 2. **Component-level checks**: sampled Functions (atmosphere, gravity, thrust, masses,
    CoM, inertias, CP, static margin, lift-coefficient derivatives) are compared on
@@ -67,7 +72,7 @@ Stretch goals are listed at the end.
 | 4 | Rocket | `rocket.rs`, `aero_surfaces.rs`, `parachute.rs` compared vs RocketPy |
 | 5 | ODE solvers | `ode.rs` (RK23/RK45/DOP853 + dense output), tested on known ODEs and vs SciPy |
 | 6 | Flight | `flight.rs` with all phases/events + derived outputs |
-| 7 | Verification | full comparison suite over several scenarios, report in `VERIFICATION.md` |
+| 7 | Verification | full comparison suite over several scenarios, report in `docs/verification.md` |
 | 8 | Stretch | LSODA port (match RocketPy default exactly), air brakes/controllers, liquid/hybrid motors, 3-DOF |
 
 ## Test scenarios (initial set)

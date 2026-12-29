@@ -8,7 +8,7 @@
 //! Fluid densities are constants (RocketPy also accepts density functions of
 //! temperature and pressure; those are not supported here).
 
-use crate::function::{linspace, Extrap, Function, Interp};
+use crate::function::{Extrap, Function, Interp, linspace};
 use crate::pymath::PyPow;
 use std::f64::consts::PI;
 
@@ -16,7 +16,11 @@ use std::f64::consts::PI;
 #[derive(Clone, Debug)]
 pub enum GeometryConfig {
     /// `CylindricalTank(radius, height, spherical_caps)`.
-    Cylindrical { radius: f64, height: f64, spherical_caps: bool },
+    Cylindrical {
+        radius: f64,
+        height: f64,
+        spherical_caps: bool,
+    },
     /// `SphericalTank(radius)`.
     Spherical { radius: f64 },
 }
@@ -41,7 +45,10 @@ pub enum TankKind {
         gas_mass_flow_rate_out: TankInput,
     },
     /// `MassBasedTank`.
-    Mass { liquid_mass: TankInput, gas_mass: TankInput },
+    Mass {
+        liquid_mass: TankInput,
+        gas_mass: TankInput,
+    },
     /// `LevelBasedTank` (liquid height over time).
     Level { liquid_height: TankInput },
     /// `UllageBasedTank` (gas volume over time).
@@ -83,22 +90,44 @@ impl TankGeometry {
         // (domain, radius(h)) sections, sorted by domain like PiecewiseFunction
         type Section = ((f64, f64), Box<dyn Fn(f64) -> f64>);
         let mut sections: Vec<Section> = match *cfg {
-            GeometryConfig::Cylindrical { radius, height, spherical_caps: false } => {
+            GeometryConfig::Cylindrical {
+                radius,
+                height,
+                spherical_caps: false,
+            } => {
                 vec![((-height / 2.0, height / 2.0), Box::new(move |_| radius))]
             }
-            GeometryConfig::Cylindrical { radius, height, spherical_caps: true } => vec![
-                ((-height / 2.0 + radius, height / 2.0 - radius), Box::new(move |_| radius)),
+            GeometryConfig::Cylindrical {
+                radius,
+                height,
+                spherical_caps: true,
+            } => vec![
+                (
+                    (-height / 2.0 + radius, height / 2.0 - radius),
+                    Box::new(move |_| radius),
+                ),
                 (
                     (-height / 2.0, -height / 2.0 + radius),
-                    Box::new(move |h: f64| (radius.pw(2.0) - (h + (height / 2.0 - radius)).pw(2.0)).abs().pw(0.5)),
+                    Box::new(move |h: f64| {
+                        (radius.pw(2.0) - (h + (height / 2.0 - radius)).pw(2.0))
+                            .abs()
+                            .pw(0.5)
+                    }),
                 ),
                 (
                     (height / 2.0 - radius, height / 2.0),
-                    Box::new(move |h: f64| (radius.pw(2.0) - (h - (height / 2.0 - radius)).pw(2.0)).abs().pw(0.5)),
+                    Box::new(move |h: f64| {
+                        (radius.pw(2.0) - (h - (height / 2.0 - radius)).pw(2.0))
+                            .abs()
+                            .pw(0.5)
+                    }),
                 ),
             ],
             GeometryConfig::Spherical { radius } => {
-                vec![((-radius, radius), Box::new(move |h: f64| (radius.pw(2.0) - h.pw(2.0)).pw(0.5)))]
+                vec![(
+                    (-radius, radius),
+                    Box::new(move |h: f64| (radius.pw(2.0) - h.pw(2.0)).pw(0.5)),
+                )]
             }
         };
         sections.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
@@ -114,37 +143,58 @@ impl TankGeometry {
             }
             xs.extend(grid);
         }
-        let bottom = sections.iter().map(|s| s.0 .0).fold(f64::INFINITY, f64::min);
-        let top = sections.iter().map(|s| s.0 .1).fold(f64::NEG_INFINITY, f64::max);
+        let bottom = sections.iter().map(|s| s.0.0).fold(f64::INFINITY, f64::min);
+        let top = sections
+            .iter()
+            .map(|s| s.0.1)
+            .fold(f64::NEG_INFINITY, f64::max);
         let radius = Function::from_sorted(xs, ys, Some(Interp::Spline), None);
         let average_radius = radius.average(bottom, top);
         // area = pi * radius ** 2   (funcify: extrapolation='zero')
         let area = radius.pows(2.0).rmuls(PI).with_extrap(Extrap::Zero);
         // volume = area.integral_function(bottom)   (extrapolation='zero')
-        let volume =
-            area.integral_function_between(bottom, area.array().unwrap().x_max(), 100).with_extrap(Extrap::Zero);
+        let volume = area
+            .integral_function_between(bottom, area.array().unwrap().x_max(), 100)
+            .with_extrap(Extrap::Zero);
         let total_volume = volume.get(top);
         // inverse_volume: flipped array, then extrapolation='natural'
         let inverse_volume = volume.inverse_function().with_extrap(Extrap::Natural);
-        TankGeometry { radius, area, volume, inverse_volume, bottom, top, total_volume, average_radius }
+        TankGeometry {
+            radius,
+            area,
+            volume,
+            inverse_volume,
+            bottom,
+            top,
+            total_volume,
+            average_radius,
+        }
     }
 
     fn adjust_upper(lower: f64, upper: f64) -> f64 {
-        if upper - lower < 1e-08 { upper + 1e-12 } else { upper }
+        if upper - lower < 1e-08 {
+            upper + 1e-12
+        } else {
+            upper
+        }
     }
 
     /// `volume_moment(lower, upper)`.
     pub fn volume_moment(&self, lower: f64, upper: f64) -> Function {
         let height = self.area.identity_function();
         let upper = Self::adjust_upper(lower, upper);
-        height.mul(&self.area).integral_function_between(lower, upper, 100)
+        height
+            .mul(&self.area)
+            .integral_function_between(lower, upper, 100)
     }
 
     /// `Ix_volume(lower, upper)`.
     pub fn ix_volume(&self, lower: f64, upper: f64) -> Function {
         let height2 = self.radius.identity_function().pows(2.0);
         let upper = Self::adjust_upper(lower, upper);
-        self.area.mul(&height2.add(&self.radius.pows(2.0).divs(4.0))).integral_function_between(lower, upper, 100)
+        self.area
+            .mul(&height2.add(&self.radius.pows(2.0).divs(4.0)))
+            .integral_function_between(lower, upper, 100)
     }
 }
 
@@ -219,7 +269,18 @@ impl Tank {
             }
         };
 
-        let (liquid_mass, gas_mass, liquid_volume, gas_volume, liquid_height, gas_height, fluid_mass, net, ld, gd);
+        let (
+            liquid_mass,
+            gas_mass,
+            liquid_volume,
+            gas_volume,
+            liquid_height,
+            gas_height,
+            fluid_mass,
+            net,
+            ld,
+            gd,
+        );
         match &cfg.kind {
             TankKind::MassFlowRate {
                 initial_liquid_mass,
@@ -231,7 +292,10 @@ impl Tank {
             } => {
                 let lin = discretize(input_function(liquid_mass_flow_rate_in, Some(Extrap::Zero)));
                 let gin = discretize(input_function(gas_mass_flow_rate_in, Some(Extrap::Zero)));
-                let lout = discretize(input_function(liquid_mass_flow_rate_out, Some(Extrap::Zero)));
+                let lout = discretize(input_function(
+                    liquid_mass_flow_rate_out,
+                    Some(Extrap::Zero),
+                ));
                 let gout = discretize(input_function(gas_mass_flow_rate_out, Some(Extrap::Zero)));
                 ld = density_on(cfg.liquid_density, Some(&lin));
                 gd = density_on(cfg.gas_density, Some(&gin));
@@ -240,11 +304,15 @@ impl Tank {
                 let net_gas = gin.sub(&gout).with_extrap(Extrap::Zero);
                 liquid_mass = net_liquid.integral_function(n).radds(*initial_liquid_mass);
                 if liquid_mass.y_array().iter().any(|&m| m < 0.0) {
-                    panic!("The tank {name} is underfilled. The liquid mass is negative given the mass flow rates.");
+                    panic!(
+                        "The tank {name} is underfilled. The liquid mass is negative given the mass flow rates."
+                    );
                 }
                 gas_mass = net_gas.integral_function(n).radds(*initial_gas_mass);
                 if gas_mass.y_array().iter().any(|&m| m < -1e-06) {
-                    panic!("The tank {name} is underfilled. The gas mass is negative given the mass flow rates.");
+                    panic!(
+                        "The tank {name} is underfilled. The gas mass is negative given the mass flow rates."
+                    );
                 }
                 fluid_mass = liquid_mass.add(&gas_mass);
                 net = net_liquid.add(&net_gas).with_extrap(Extrap::Zero);
@@ -254,10 +322,15 @@ impl Tank {
                 check_compose_height(name, "liquid height", &liquid_height, &g);
                 gas_height = g.inverse_volume.compose(&gas_volume.add(&liquid_volume));
                 if gas_height.y_array().iter().any(|&v| v - g.top > 0.0) {
-                    panic!("The tank '{name}' is overfilled. The gas height is above the tank top.");
+                    panic!(
+                        "The tank '{name}' is overfilled. The gas height is above the tank top."
+                    );
                 }
             }
-            TankKind::Mass { liquid_mass: lm, gas_mass: gm } => {
+            TankKind::Mass {
+                liquid_mass: lm,
+                gas_mass: gm,
+            } => {
                 liquid_mass = discretize(input_function(lm, None));
                 gas_mass = discretize(input_function(gm, None));
                 ld = density_on(cfg.liquid_density, Some(&liquid_mass));
@@ -279,12 +352,18 @@ impl Tank {
                 gd = density_on(cfg.gas_density, Some(&level));
                 liquid_height = level.clone();
                 liquid_volume = g.volume.compose(&liquid_height);
-                gas_volume = Function::constant(g.total_volume).set_discrete_based_on_model(&liquid_volume).sub(&liquid_volume);
+                gas_volume = Function::constant(g.total_volume)
+                    .set_discrete_based_on_model(&liquid_volume)
+                    .sub(&liquid_volume);
                 liquid_mass = liquid_volume.mul(&ld);
                 gas_mass = gas_volume.mul(&gd);
-                fluid_mass = liquid_mass.add(&gas_mass).set_discrete_based_on_model(&level);
+                fluid_mass = liquid_mass
+                    .add(&gas_mass)
+                    .set_discrete_based_on_model(&level);
                 net = fluid_mass.derivative_function();
-                gas_height = Function::constant(g.top).set_discrete_based_on_model(&level).with_interp(Interp::Linear);
+                gas_height = Function::constant(g.top)
+                    .set_discrete_based_on_model(&level)
+                    .with_interp(Interp::Linear);
             }
             TankKind::Ullage { ullage } => {
                 let ull = discretize(input_function(ullage, None));
@@ -297,7 +376,9 @@ impl Tank {
                 fluid_mass = liquid_mass.add(&gas_mass);
                 net = fluid_mass.derivative_function();
                 liquid_height = g.inverse_volume.compose(&liquid_volume);
-                gas_height = Function::constant(g.top).set_discrete_based_on_model(&gas_volume).with_interp(Interp::Linear);
+                gas_height = Function::constant(g.top)
+                    .set_discrete_based_on_model(&gas_volume)
+                    .with_interp(Interp::Linear);
             }
         }
         check_volume_bounds(name, &g, &gas_volume, &liquid_volume);
@@ -310,7 +391,12 @@ impl Tank {
             let limit = 0.0001 * g.total_volume;
             let bound: Vec<bool> = liquid_volume.y_array().iter().map(|&v| v < limit).collect();
             if bound.iter().any(|&b| b) {
-                let y = centroid.y_array().iter().zip(&bound).map(|(&c, &b)| if b { g.bottom } else { c }).collect();
+                let y = centroid
+                    .y_array()
+                    .iter()
+                    .zip(&bound)
+                    .map(|(&c, &b)| if b { g.bottom } else { c })
+                    .collect();
                 centroid.with_y(y, Interp::Spline, Extrap::Constant)
             } else {
                 centroid
@@ -343,11 +429,25 @@ impl Tank {
                 .div(&fluid_mass);
             let limit = gd.rmuls(0.001 * g.total_volume);
             let bound: Vec<bool> = match &limit {
-                Function::Array(_) => fluid_mass.y_array().iter().zip(limit.y_array()).map(|(&m, &l)| m < l).collect(),
-                _ => fluid_mass.y_array().iter().map(|&m| m < limit.get(0.0)).collect(),
+                Function::Array(_) => fluid_mass
+                    .y_array()
+                    .iter()
+                    .zip(limit.y_array())
+                    .map(|(&m, &l)| m < l)
+                    .collect(),
+                _ => fluid_mass
+                    .y_array()
+                    .iter()
+                    .map(|&m| m < limit.get(0.0))
+                    .collect(),
             };
             if bound.iter().any(|&b| b) {
-                let y = com.y_array().iter().zip(&bound).map(|(&c, &b)| if b { g.bottom } else { c }).collect();
+                let y = com
+                    .y_array()
+                    .iter()
+                    .zip(&bound)
+                    .map(|(&c, &b)| if b { g.bottom } else { c })
+                    .collect();
                 com.with_y(y, Interp::Spline, Extrap::Constant)
             } else {
                 com
@@ -355,9 +455,12 @@ impl Tank {
         };
         // ---- inertias ----
         let liquid_inertia = {
-            let mut ixv = g.ix_volume(g.bottom, liquid_height.y_max()).compose(&liquid_height);
+            let mut ixv = g
+                .ix_volume(g.bottom, liquid_height.y_max())
+                .compose(&liquid_height);
             ixv = ixv.sub(&liquid_volume.mul(&liquid_center_of_mass.pows(2.0)));
-            ixv = ixv.add(&liquid_volume.mul(&liquid_center_of_mass.sub(&center_of_mass).pows(2.0)));
+            ixv =
+                ixv.add(&liquid_volume.mul(&liquid_center_of_mass.sub(&center_of_mass).pows(2.0)));
             ld.mul(&ixv)
         };
         let gas_inertia = {
@@ -392,14 +495,21 @@ impl Tank {
 }
 
 /// `Tank._check_volume_bounds`.
-fn check_volume_bounds(name: &str, g: &TankGeometry, gas_volume: &Function, liquid_volume: &Function) {
+fn check_volume_bounds(
+    name: &str,
+    g: &TankGeometry,
+    gas_volume: &Function,
+    liquid_volume: &Function,
+) {
     for (what, v) in [("gas volume", gas_volume), ("liquid volume", liquid_volume)] {
         let ys: Vec<f64> = match v {
             Function::Scalar(c) => vec![*c],
             _ => v.y_array().to_vec(),
         };
         if ys.iter().any(|&y| y > g.total_volume + 1e-06) {
-            panic!("The tank '{name}' is overfilled. The {what} is greater than the total volume of the tank.");
+            panic!(
+                "The tank '{name}' is overfilled. The {what} is greater than the total volume of the tank."
+            );
         } else if ys.iter().any(|&y| y < -1e-06) {
             panic!("The tank '{name}' is underfilled. The {what} is negative.");
         }
