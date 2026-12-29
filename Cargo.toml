@@ -2,6 +2,7 @@
 name = "rust_flight"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.89"
 description = "A fast, pure-Rust port of the RocketPy 6-DOF rocket flight simulator"
 readme = "README.md"
 license = "MIT"

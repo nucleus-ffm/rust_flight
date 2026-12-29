@@ -51,6 +51,22 @@ fn assert_bits(what: &str, got: &[f64], want: &[f64]) {
     }
 }
 
+/// Compare values that pass through libm (`hypot`, `acos`, ...). Those
+/// functions are not guaranteed to round identically on every platform, so a
+/// few ULP of slack is appropriate here; the pure-Rust arithmetic checks above
+/// stay bit-exact.
+fn assert_close_ulps(what: &str, got: &[f64], want: &[f64], ulps: u64) {
+    assert_eq!(got.len(), want.len(), "{what}: length");
+    for (k, (g, w)) in got.iter().zip(want).enumerate() {
+        let tol = ulps as f64 * f64::EPSILON * g.abs().max(w.abs()).max(f64::MIN_POSITIVE);
+        assert!(
+            (g - w).abs() <= tol,
+            "{what}[{k}]: got {g:e}, want {w:e} (diff {:e}, tol {tol:e})",
+            (g - w).abs()
+        );
+    }
+}
+
 #[test]
 fn gemv_t_matches_numpy_dot() {
     for case in golden()["gemv_t"].as_array().unwrap() {
@@ -242,20 +258,25 @@ fn free_form_fins_match_rocketpy() {
         );
         let roll = fins.roll.as_ref().unwrap();
         let sample = |f: &Function| machs.iter().map(|&m| f.get(m)).collect::<Vec<_>>();
-        assert_bits(
+        // `free_form_geometry` uses libm `hypot`/`acos`; allow a few ULP so
+        // this test also passes on CI runners with a different glibc/cpu.
+        assert_close_ulps(
             &format!("{tag} clalpha"),
             &sample(&fins.clalpha),
             &floats(&case["clalpha"]),
+            8,
         );
-        assert_bits(
+        assert_close_ulps(
             &format!("{tag} clf_delta"),
             &sample(&roll.clf_delta),
             &floats(&case["clf_delta"]),
+            8,
         );
-        assert_bits(
+        assert_close_ulps(
             &format!("{tag} cld_omega"),
             &sample(&roll.cld_omega),
             &floats(&case["cld_omega"]),
+            8,
         );
     }
 }

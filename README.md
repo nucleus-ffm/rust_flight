@@ -41,7 +41,7 @@ analyses in parallel.
 
 ## Quick start
 
-Requires Rust 1.85 or newer (edition 2024).
+Requires Rust 1.89 or newer (edition 2024).
 
 ```sh
 cargo build --release

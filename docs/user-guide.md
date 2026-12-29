@@ -10,7 +10,7 @@ Rust flight.
 
 ## 1. Requirements
 
-- **Rust 1.85 or newer** (the crate uses the 2024 edition).
+- **Rust 1.89 or newer** (the crate uses the 2024 edition).
 - **Python 3** only if you want to use the RocketPy converter or the
   verification harness. Flying scenarios with Rust does not need Python.
 - No BLAS, NumPy or SciPy installation is needed at run time.

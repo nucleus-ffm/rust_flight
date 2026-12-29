@@ -11,7 +11,7 @@ performance, API, docs — is built around that invariant.
 
 ## 1. Development setup
 
-Rust 1.85+ is required. Python is only needed for the reference harness.
+Rust 1.89+ is required. Python is only needed for the reference harness.
 
 ```sh
 git clone <repository-url> rust_flight
